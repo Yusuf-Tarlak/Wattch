@@ -1,0 +1,460 @@
+/*
+ * Guc Izleyici (Power/Activity Monitor) - v2
+ * ------------------------------------------
+ * Bilgisayarin zaman icindeki "guc/aktivite" yukunu gosteren native Win32 uygulamasi.
+ *
+ * Ozellikler:
+ *  - Her saniye CPU kullanimi, bellek ve pil durumu olculur.
+ *  - GERCEK GUC (watt): dizustuyse pil surucusunden anlik tuketim okunur
+ *    (IOCTL_BATTERY_QUERY_STATUS). Okunamiyorsa CPU yukune dayali tahmin gosterilir.
+ *  - EN COK YORAN PROCESS: o an CPU'yu en cok kullanan programin adi + yuzdesi.
+ *  - Ust panel: son ~2 dakikanin canli CPU% cizgi grafigi.
+ *  - Alt panel: son 60 dakikanin dakika-basi ortalama CPU% cubuk grafigi;
+ *    en yuksek dakika kirmizi vurgulanip saatiyle etiketlenir.
+ *  - TARIHCE: tum saniyelik veri masaustundeki guc_log.csv'ye yazilir VE acilista
+ *    bu dosyadan son 60 dakika/120 saniye geri yuklenir (grafik sifirlanmaz).
+ *
+ * Derleme:
+ *   gcc guc_izleyici.c -o GucIzleyici.exe -mwindows -lgdi32 -lsetupapi -O2
+ */
+
+#include <windows.h>
+#include <tlhelp32.h>
+#include <setupapi.h>
+#include <batclass.h>
+#include <devguid.h>
+#include <stdio.h>
+#include <string.h>
+#include <time.h>
+
+#define SEC_HISTORY   120   /* canli grafik: son 120 saniye */
+#define MIN_HISTORY    60   /* dakika grafigi: son 60 dakika */
+#define MAX_PROC     4096
+#define ID_TIMER        1
+
+/* ---- Saniyelik (canli) gecmis: dairesel tampon ---- */
+static double  g_sec[SEC_HISTORY];
+static int     g_secCount = 0, g_secHead = 0;
+
+/* ---- Dakikalik gecmis ---- */
+static double  g_min[MIN_HISTORY];
+static time_t  g_minTime[MIN_HISTORY];
+static int     g_minCount = 0, g_minHead = 0;
+
+/* ---- Mevcut dakika birikimi ---- */
+static double  g_curMinSum = 0.0;
+static int     g_curMinN   = 0;
+static int     g_curMinIdx = -1;
+
+/* ---- Anlik durum ---- */
+static double  g_cpuNow = 0.0, g_memNow = 0.0;
+static double  g_wattNow = 0.0;
+static int     g_wattReal = 0;                 /* 1 = gercek olcum, 0 = tahmini */
+static char    g_powLine[160] = "Pil durumu okunuyor...";
+static char    g_topProc[MAX_PATH] = "-";
+static double  g_topProcPct = 0.0;
+
+/* ---- CPU olcumu icin onceki degerler ---- */
+static ULONGLONG g_prevIdle = 0, g_prevKernel = 0, g_prevUser = 0;
+static int       g_havePrev = 0;
+
+/* ---- process olcumu icin onceki anlik degerler ---- */
+typedef struct { DWORD pid; ULONGLONG t; } ProcTime;
+static ProcTime  g_prevProc[MAX_PROC];
+static int       g_prevProcN = 0;
+static ULONGLONG g_lastTick = 0;
+static int       g_ncpu = 1;
+
+static FILE     *g_log = NULL;
+
+/* Pil cihaz arayuzu GUID'i (MinGW sembolu saglamadigi icin elle tanimli). */
+static const GUID kBatteryGuid =
+    { 0x72631e54, 0x78a4, 0x11d0, { 0xbc, 0xf7, 0x00, 0xaa, 0x00, 0xb7, 0xb3, 0x2a } };
+
+static ULONGLONG ft2ull(FILETIME ft) {
+    ULARGE_INTEGER u; u.LowPart = ft.dwLowDateTime; u.HighPart = ft.dwHighDateTime;
+    return u.QuadPart;
+}
+
+/* ---------------- Olcum fonksiyonlari ---------------- */
+
+static double sampleCpu(void) {
+    FILETIME idle, kernel, user;
+    if (!GetSystemTimes(&idle, &kernel, &user)) return 0.0;
+    ULONGLONG i = ft2ull(idle), k = ft2ull(kernel), u = ft2ull(user);
+    if (!g_havePrev) {
+        g_prevIdle = i; g_prevKernel = k; g_prevUser = u; g_havePrev = 1;
+        return 0.0;
+    }
+    ULONGLONG dIdle = i - g_prevIdle, dKern = k - g_prevKernel, dUser = u - g_prevUser;
+    g_prevIdle = i; g_prevKernel = k; g_prevUser = u;
+    ULONGLONG total = dKern + dUser;
+    if (total == 0) return 0.0;
+    double pct = (double)(total - dIdle) * 100.0 / (double)total;
+    if (pct < 0) pct = 0;
+    if (pct > 100) pct = 100;
+    return pct;
+}
+
+static double sampleMem(void) {
+    MEMORYSTATUSEX ms; ms.dwLength = sizeof(ms);
+    return GlobalMemoryStatusEx(&ms) ? (double)ms.dwMemoryLoad : 0.0;
+}
+
+static void samplePower(void) {
+    SYSTEM_POWER_STATUS ps;
+    if (!GetSystemPowerStatus(&ps)) { strcpy(g_powLine, "Guc durumu okunamadi"); return; }
+    const char *kaynak = (ps.ACLineStatus == 1) ? "Sarjda (AC)" :
+                         (ps.ACLineStatus == 0) ? "Pilde (DC)" : "Bilinmiyor";
+    if (ps.BatteryLifePercent == 255)
+        snprintf(g_powLine, sizeof(g_powLine), "Guc: %s  |  Pil: yok/masaustu", kaynak);
+    else
+        snprintf(g_powLine, sizeof(g_powLine), "Guc: %s  |  Pil: %%%d", kaynak, ps.BatteryLifePercent);
+}
+
+/* Pil surucusunden anlik gercek tuketimi (Watt) oku. Yoksa -1 doner. */
+static double getBatteryWatts(void) {
+    HDEVINFO hdev = SetupDiGetClassDevs(&kBatteryGuid, 0, 0,
+                                        DIGCF_PRESENT | DIGCF_DEVICEINTERFACE);
+    if (hdev == INVALID_HANDLE_VALUE) return -1;
+    double result = -1;
+    SP_DEVICE_INTERFACE_DATA did; did.cbSize = sizeof(did);
+    for (DWORD i = 0; SetupDiEnumDeviceInterfaces(hdev, 0, &kBatteryGuid, i, &did); i++) {
+        DWORD cb = 0;
+        SetupDiGetDeviceInterfaceDetail(hdev, &did, 0, 0, &cb, 0);
+        if (!cb) continue;
+        PSP_DEVICE_INTERFACE_DETAIL_DATA pdd =
+            (PSP_DEVICE_INTERFACE_DETAIL_DATA)LocalAlloc(LPTR, cb);
+        if (!pdd) continue;
+        pdd->cbSize = sizeof(SP_DEVICE_INTERFACE_DETAIL_DATA);
+        if (SetupDiGetDeviceInterfaceDetail(hdev, &did, pdd, cb, &cb, 0)) {
+            HANDLE hb = CreateFile(pdd->DevicePath, GENERIC_READ | GENERIC_WRITE,
+                FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING,
+                FILE_ATTRIBUTE_NORMAL, NULL);
+            if (hb != INVALID_HANDLE_VALUE) {
+                DWORD bytes = 0; ULONG tag = 0, zero = 0;
+                if (DeviceIoControl(hb, IOCTL_BATTERY_QUERY_TAG, &zero, sizeof(zero),
+                                    &tag, sizeof(tag), &bytes, NULL) && tag) {
+                    BATTERY_WAIT_STATUS bws; memset(&bws, 0, sizeof(bws));
+                    bws.BatteryTag = tag;
+                    BATTERY_STATUS bs; memset(&bs, 0, sizeof(bs));
+                    if (DeviceIoControl(hb, IOCTL_BATTERY_QUERY_STATUS, &bws, sizeof(bws),
+                                        &bs, sizeof(bs), &bytes, NULL)) {
+                        if ((ULONG)bs.Rate != BATTERY_UNKNOWN_RATE && bs.Rate != 0) {
+                            long r = bs.Rate; if (r < 0) r = -r;
+                            result = (double)r / 1000.0;   /* mW -> W */
+                        }
+                    }
+                }
+                CloseHandle(hb);
+            }
+        }
+        LocalFree(pdd);
+        if (result >= 0) break;
+    }
+    SetupDiDestroyDeviceInfoList(hdev);
+    return result;
+}
+
+/* Gercek olcum yoksa CPU yukune dayali kaba tahmin (Watt). */
+static double estimateWatts(double cpu) {
+    const double base = 12.0, cpuMax = 35.0;   /* tipik dizustu: bos ~12W, tam yuk ~47W */
+    return base + cpu / 100.0 * cpuMax;
+}
+
+static ULONGLONG procBusy(HANDLE h) {
+    FILETIME c, e, k, u;
+    if (!GetProcessTimes(h, &c, &e, &k, &u)) return 0;
+    return ft2ull(k) + ft2ull(u);
+}
+
+/* O an CPU'yu en cok kullanan process'i bul. */
+static void sampleTopProcess(double elapsedSec) {
+    if (elapsedSec <= 0) return;
+    HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (snap == INVALID_HANDLE_VALUE) return;
+
+    static ProcTime cur[MAX_PROC];
+    int curN = 0;
+    char bestName[MAX_PATH] = "-"; double bestPct = 0;
+
+    PROCESSENTRY32 pe; pe.dwSize = sizeof(pe);
+    if (Process32First(snap, &pe)) {
+        do {
+            if (curN >= MAX_PROC) break;
+            HANDLE h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pe.th32ProcessID);
+            if (!h) continue;
+            ULONGLONG t = procBusy(h);
+            CloseHandle(h);
+
+            cur[curN].pid = pe.th32ProcessID;
+            cur[curN].t   = t;
+
+            ULONGLONG prev = 0; int found = 0;
+            for (int j = 0; j < g_prevProcN; j++)
+                if (g_prevProc[j].pid == pe.th32ProcessID) { prev = g_prevProc[j].t; found = 1; break; }
+
+            if (found && t >= prev) {
+                double pct = (double)(t - prev) / (elapsedSec * 1e7 * g_ncpu) * 100.0;
+                if (pct > bestPct) {
+                    bestPct = pct;
+                    snprintf(bestName, sizeof(bestName), "%s", pe.szExeFile);
+                }
+            }
+            curN++;
+        } while (Process32Next(snap, &pe));
+    }
+    CloseHandle(snap);
+
+    memcpy(g_prevProc, cur, sizeof(ProcTime) * curN);
+    g_prevProcN = curN;
+    if (bestPct > 100) bestPct = 100;
+    strcpy(g_topProc, bestName);
+    g_topProcPct = bestPct;
+}
+
+/* ---------------- Tampon islemleri ---------------- */
+
+static void pushMinute(double avg, time_t when) {
+    int idx = g_minHead % MIN_HISTORY;
+    g_min[idx] = avg; g_minTime[idx] = when;
+    g_minHead = (g_minHead + 1) % MIN_HISTORY;
+    if (g_minCount < MIN_HISTORY) g_minCount++;
+}
+static void pushSecond(double v) {
+    g_sec[g_secHead] = v;
+    g_secHead = (g_secHead + 1) % SEC_HISTORY;
+    if (g_secCount < SEC_HISTORY) g_secCount++;
+}
+
+/* Tek bir (cpu, zaman) verisini gecmise isle. Hem canli replay hem tarihce yukleme kullanir. */
+static void feed(double cpu, time_t when) {
+    pushSecond(cpu);
+    int minIdx = (int)(when / 60);
+    if (g_curMinIdx == -1) g_curMinIdx = minIdx;
+    if (minIdx != g_curMinIdx) {
+        if (g_curMinN > 0) pushMinute(g_curMinSum / g_curMinN, (time_t)g_curMinIdx * 60);
+        g_curMinSum = 0; g_curMinN = 0; g_curMinIdx = minIdx;
+    }
+    g_curMinSum += cpu; g_curMinN++;
+}
+
+/* Acilista CSV'den gecmisi geri yukle. */
+static void loadHistory(const char *path) {
+    FILE *f = fopen(path, "r");
+    if (!f) return;
+    char line[256];
+    while (fgets(line, sizeof(line), f)) {
+        int Y, Mo, D, h, m, s; double cpu;
+        if (sscanf(line, "%d-%d-%d %d:%d:%d,%lf", &Y, &Mo, &D, &h, &m, &s, &cpu) == 7) {
+            struct tm tm; memset(&tm, 0, sizeof(tm));
+            tm.tm_year = Y - 1900; tm.tm_mon = Mo - 1; tm.tm_mday = D;
+            tm.tm_hour = h; tm.tm_min = m; tm.tm_sec = s; tm.tm_isdst = -1;
+            time_t when = mktime(&tm);
+            if (when != (time_t)-1) feed(cpu, when);
+        }
+    }
+    fclose(f);
+}
+
+/* ---------------- Her saniye ---------------- */
+
+static void onTick(void) {
+    ULONGLONG nowTick = GetTickCount64();
+    double elapsed = g_lastTick ? (double)(nowTick - g_lastTick) / 1000.0 : 1.0;
+    g_lastTick = nowTick;
+
+    g_cpuNow = sampleCpu();
+    g_memNow = sampleMem();
+    samplePower();
+    sampleTopProcess(elapsed);
+
+    double w = getBatteryWatts();
+    if (w >= 0) { g_wattNow = w; g_wattReal = 1; }
+    else        { g_wattNow = estimateWatts(g_cpuNow); g_wattReal = 0; }
+
+    time_t now = time(NULL);
+    feed(g_cpuNow, now);
+
+    if (g_log) {
+        char ts[32];
+        strftime(ts, sizeof(ts), "%Y-%m-%d %H:%M:%S", localtime(&now));
+        fprintf(g_log, "%s,%.1f,%.1f,%.1f\n", ts, g_cpuNow, g_memNow, g_wattNow);
+        fflush(g_log);
+    }
+}
+
+/* ---------------- Cizim ---------------- */
+
+static HFONT g_fontBig, g_fontSml;
+
+static void drawText(HDC hdc, int x, int y, HFONT f, COLORREF c, const char *s) {
+    HGDIOBJ old = SelectObject(hdc, f);
+    SetTextColor(hdc, c); SetBkMode(hdc, TRANSPARENT);
+    TextOut(hdc, x, y, s, (int)strlen(s));
+    SelectObject(hdc, old);
+}
+
+static void drawGrid(HDC hdc, RECT r) {
+    HPEN grid = CreatePen(PS_SOLID, 1, RGB(45, 55, 70));
+    HPEN frame = CreatePen(PS_SOLID, 1, RGB(80, 95, 115));
+    HGDIOBJ old = SelectObject(hdc, frame);
+    SelectObject(hdc, GetStockObject(NULL_BRUSH));
+    Rectangle(hdc, r.left, r.top, r.right, r.bottom);
+    SelectObject(hdc, grid);
+    int h = r.bottom - r.top;
+    for (int p = 0; p <= 100; p += 25) {
+        int y = r.bottom - (int)((double)p / 100.0 * h);
+        MoveToEx(hdc, r.left + 1, y, NULL); LineTo(hdc, r.right - 1, y);
+        char lbl[8]; snprintf(lbl, sizeof(lbl), "%d%%", p);
+        drawText(hdc, r.right + 4, y - 8, g_fontSml, RGB(140, 150, 165), lbl);
+    }
+    SelectObject(hdc, old); DeleteObject(grid); DeleteObject(frame);
+}
+
+static void drawLive(HDC hdc, RECT r) {
+    drawGrid(hdc, r);
+    if (g_secCount < 2) return;
+    int w = r.right - r.left, h = r.bottom - r.top;
+    HPEN pen = CreatePen(PS_SOLID, 2, RGB(80, 200, 255));
+    HGDIOBJ old = SelectObject(hdc, pen);
+    int start = (g_secHead - g_secCount + SEC_HISTORY) % SEC_HISTORY;
+    for (int n = 0; n < g_secCount; n++) {
+        int idx = (start + n) % SEC_HISTORY;
+        int x = r.left + (int)((double)n / (SEC_HISTORY - 1) * w);
+        int y = r.bottom - (int)(g_sec[idx] / 100.0 * h);
+        if (n == 0) MoveToEx(hdc, x, y, NULL); else LineTo(hdc, x, y);
+    }
+    SelectObject(hdc, old); DeleteObject(pen);
+}
+
+static void drawMinutes(HDC hdc, RECT r) {
+    drawGrid(hdc, r);
+    if (g_minCount < 1) return;
+    int w = r.right - r.left, h = r.bottom - r.top;
+    int peakN = -1; double peakV = -1;
+    int start = (g_minHead - g_minCount + MIN_HISTORY) % MIN_HISTORY;
+    for (int n = 0; n < g_minCount; n++) {
+        int idx = (start + n) % MIN_HISTORY;
+        if (g_min[idx] > peakV) { peakV = g_min[idx]; peakN = n; }
+    }
+    double slot = (double)w / MIN_HISTORY;
+    int barW = (int)(slot * 0.7); if (barW < 2) barW = 2;
+    for (int n = 0; n < g_minCount; n++) {
+        int idx = (start + n) % MIN_HISTORY;
+        int bh = (int)(g_min[idx] / 100.0 * h);
+        int x = r.left + (int)(n * slot), y = r.bottom - bh;
+        COLORREF col = (n == peakN) ? RGB(240, 70, 70) :
+                       (g_min[idx] >= 80) ? RGB(230, 150, 60) : RGB(70, 130, 200);
+        HBRUSH br = CreateSolidBrush(col);
+        RECT bar = { x, y, x + barW, r.bottom - 1 };
+        FillRect(hdc, &bar, br); DeleteObject(br);
+    }
+    if (peakN >= 0) {
+        int idx = (start + peakN) % MIN_HISTORY;
+        char tbuf[16] = "??:??";
+        if (g_minTime[idx]) strftime(tbuf, sizeof(tbuf), "%H:%M", localtime(&g_minTime[idx]));
+        char lbl[64];
+        snprintf(lbl, sizeof(lbl), "ZIRVE %s  (%%%.0f)", tbuf, peakV);
+        drawText(hdc, r.left + 6, r.top + 4, g_fontSml, RGB(240, 120, 120), lbl);
+    }
+}
+
+static void paint(HWND hwnd) {
+    PAINTSTRUCT ps; HDC hdc = BeginPaint(hwnd, &ps);
+    RECT rc; GetClientRect(hwnd, &rc);
+
+    HDC mem = CreateCompatibleDC(hdc);
+    HBITMAP bmp = CreateCompatibleBitmap(hdc, rc.right, rc.bottom);
+    HGDIOBJ oldBmp = SelectObject(mem, bmp);
+
+    HBRUSH bg = CreateSolidBrush(RGB(22, 28, 38));
+    FillRect(mem, &rc, bg); DeleteObject(bg);
+
+    char buf[MAX_PATH + 64];
+    snprintf(buf, sizeof(buf), "CPU: %%%.0f     Bellek: %%%.0f", g_cpuNow, g_memNow);
+    drawText(mem, 16, 10, g_fontBig, RGB(230, 235, 245), buf);
+
+    drawText(mem, 16, 46, g_fontSml, RGB(150, 200, 160), g_powLine);
+
+    snprintf(buf, sizeof(buf), "Anlik guc: %.1f W  (%s)",
+             g_wattNow, g_wattReal ? "gercek olcum" : "tahmini");
+    drawText(mem, 16, 66, g_fontSml, RGB(240, 210, 120), buf);
+
+    snprintf(buf, sizeof(buf), "En cok yoran: %s  (%%%.0f)", g_topProc, g_topProcPct);
+    drawText(mem, 16, 86, g_fontSml, RGB(210, 180, 230), buf);
+
+    int marginL = 16, marginR = 50;
+    RECT live = { marginL, 130, rc.right - marginR, 280 };
+    drawText(mem, live.left, live.top - 18, g_fontSml, RGB(120, 190, 230),
+             "Canli CPU kullanimi (son 2 dakika)");
+    drawLive(mem, live);
+
+    RECT mins = { marginL, live.bottom + 40, rc.right - marginR, rc.bottom - 40 };
+    drawText(mem, mins.left, mins.top - 18, g_fontSml, RGB(120, 190, 230),
+             "Dakika ortalamasi (son 60 dakika) - en yuksek dakika kirmizi");
+    drawMinutes(mem, mins);
+
+    drawText(mem, marginL, rc.bottom - 26, g_fontSml, RGB(110, 120, 135),
+             "Veriler guc_log.csv'ye kaydediliyor ve acilista geri yukleniyor.");
+
+    BitBlt(hdc, 0, 0, rc.right, rc.bottom, mem, 0, 0, SRCCOPY);
+    SelectObject(mem, oldBmp); DeleteObject(bmp); DeleteDC(mem);
+    EndPaint(hwnd, &ps);
+}
+
+static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+    switch (msg) {
+    case WM_CREATE: {
+        g_fontBig = CreateFont(28, 0, 0, 0, FW_BOLD, 0, 0, 0, DEFAULT_CHARSET,
+            OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH, "Segoe UI");
+        g_fontSml = CreateFont(16, 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET,
+            OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH, "Segoe UI");
+        SYSTEM_INFO si; GetSystemInfo(&si);
+        g_ncpu = si.dwNumberOfProcessors > 0 ? si.dwNumberOfProcessors : 1;
+        sampleCpu();
+        g_lastTick = GetTickCount64();
+        SetTimer(hwnd, ID_TIMER, 1000, NULL);
+        return 0;
+    }
+    case WM_TIMER:    onTick(); InvalidateRect(hwnd, NULL, FALSE); return 0;
+    case WM_ERASEBKGND: return 1;
+    case WM_PAINT:    paint(hwnd); return 0;
+    case WM_DESTROY:
+        KillTimer(hwnd, ID_TIMER);
+        DeleteObject(g_fontBig); DeleteObject(g_fontSml);
+        if (g_log) fclose(g_log);
+        PostQuitMessage(0); return 0;
+    }
+    return DefWindowProc(hwnd, msg, wp, lp);
+}
+
+int WINAPI WinMain(HINSTANCE hInst, HINSTANCE hPrev, LPSTR cmd, int show) {
+    (void)hPrev; (void)cmd;
+
+    char path[MAX_PATH];
+    if (GetEnvironmentVariable("USERPROFILE", path, MAX_PATH)) {
+        strncat(path, "\\Desktop\\guc_log.csv", MAX_PATH - strlen(path) - 1);
+        loadHistory(path);                       /* once gecmisi yukle */
+        int yeni = (GetFileAttributes(path) == INVALID_FILE_ATTRIBUTES);
+        g_log = fopen(path, "a");
+        if (g_log && yeni) fprintf(g_log, "zaman,cpu_yuzde,bellek_yuzde,guc_watt\n");
+    }
+
+    WNDCLASS wc = {0};
+    wc.lpfnWndProc   = WndProc;
+    wc.hInstance     = hInst;
+    wc.hCursor       = LoadCursor(NULL, IDC_ARROW);
+    wc.lpszClassName = "GucIzleyiciWnd";
+    RegisterClass(&wc);
+
+    HWND hwnd = CreateWindow(wc.lpszClassName, "Guc Izleyici - CPU/Guc Grafigi",
+        WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT, 920, 640,
+        NULL, NULL, hInst, NULL);
+    ShowWindow(hwnd, show);
+    UpdateWindow(hwnd);
+
+    MSG m;
+    while (GetMessage(&m, NULL, 0, 0) > 0) { TranslateMessage(&m); DispatchMessage(&m); }
+    return 0;
+}

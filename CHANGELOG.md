@@ -1,0 +1,19 @@
+# Changelog
+
+Bu projedeki tüm önemli değişiklikler bu dosyada belgelenir.
+Format [Keep a Changelog](https://keepachangelog.com/) temel alınmıştır.
+
+## [1.0.0] - 2026-06-28
+
+### Eklenenler
+- Native Win32 + GDI ile yazılmış, bağımlılıksız tek dosyalık C uygulaması.
+- Saniyelik CPU kullanımı ölçümü (`GetSystemTimes`) ve canlı çizgi grafiği (son 2 dakika).
+- Dakika ortalaması çubuk grafiği (son 60 dakika); en yüksek dakika kırmızı, %80+ dakikalar turuncu vurgulu.
+- Gerçek güç (Watt) okuması: dizüstüde pil sürücüsünden `IOCTL_BATTERY_QUERY_STATUS`;
+  okunamıyorsa CPU yüküne dayalı tahmin.
+- "En çok yoran process" göstergesi (`GetProcessTimes` ile saniyelik delta).
+- Bellek ve pil/şarj durumu göstergeleri.
+- CSV günlüğü (`guc_log.csv`) ve açılışta otomatik geçmiş geri yükleme.
+- Çift tamponlu (flicker'sız) çizim.
+- Uygulama ikonu ve sürüm bilgisi kaynağı (`.rc`).
+- Makefile, PowerShell build script'i ve GitHub Actions CI (Windows derlemesi).

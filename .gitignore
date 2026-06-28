@@ -1,0 +1,18 @@
+# Derleme ciktilari
+/build/
+*.exe
+*.o
+*.obj
+
+# Uygulama log dosyasi (kullaniciya ozel veri)
+guc_log.csv
+
+# Editor / IDE
+.vscode/
+.idea/
+*.swp
+*~
+
+# Windows
+Thumbs.db
+desktop.ini
