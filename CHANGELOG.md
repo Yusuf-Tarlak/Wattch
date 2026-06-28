@@ -3,6 +3,15 @@
 Bu projedeki tüm önemli değişiklikler bu dosyada belgelenir.
 Format [Keep a Changelog](https://keepachangelog.com/) temel alınmıştır.
 
+## [1.2.0] - 2026-06-28
+
+### Eklenenler
+- **Yüksek-CPU alarmı** — CPU eşiği (`ALERT_THRESHOLD`, varsayılan %85) `ALERT_SUSTAIN` sn
+  boyunca aşılınca Windows tepsi bildirimi gönderilir; son 5 aşım kaydı (saat + zirve)
+  ekranda listelenir. Histerezis ile tekrar tekrar tetiklenme önlenir.
+- **Günlük istatistik** — bugünün ortalama CPU yükü ve en yoğun saati (ısı haritasından).
+- **Aktif/boşta süre** — oturum boyunca aktif ve boşta geçen süre (`GetLastInputInfo`).
+
 ## [1.1.0] - 2026-06-28
 
 ### Eklenenler

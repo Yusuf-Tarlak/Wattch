@@ -39,6 +39,11 @@
 #define ID_TIMER        1
 #define TL_PER_KWH    2.5   /* tahmini elektrik birim fiyati (TL/kWh) */
 
+#define ALERT_THRESHOLD 85.0   /* yuksek-CPU uyari esigi (%)            */
+#define ALERT_SUSTAIN   8      /* esik ustunde kac sn surekli -> uyari  */
+#define ALERT_HYSTER    15.0   /* episodu kapatma histerezisi (%)       */
+#define IDLE_MS         60000  /* bu kadar ms girdisizlik = bosta       */
+
 /* Tepsi (tray) mesaj/komut kimlikleri */
 #define WM_TRAYICON  (WM_APP + 1)
 #define ID_TRAY_SHOW 1001
@@ -67,6 +72,14 @@ static int     g_heatN = 0;
 static double  g_energyTodayWh = 0.0;
 static double  g_energyTotalWh = 0.0;
 static int     g_energyDay = -1;
+
+/* ---- Uyari / aktiflik ---- */
+typedef struct { time_t when; double peak; } Alert;
+static Alert   g_alerts[5];
+static int     g_alertN = 0;             /* kayitli uyari (en yeni sonda) */
+static int     g_overSecs = 0, g_alerting = 0;
+static double  g_episodePeak = 0.0;
+static double  g_activeSecs = 0.0, g_idleSecs = 0.0;   /* bu oturum */
 
 /* ---- Anlik durum ---- */
 static double  g_cpuNow = 0.0, g_memNow = 0.0;
@@ -329,6 +342,48 @@ static void loadHistory(const char *path) {
     g_energyDay = todayKey;
 }
 
+/* ---------------- Uyari & aktiflik yardimcilari ---------------- */
+
+static int idleMs(void) {
+    LASTINPUTINFO li; li.cbSize = sizeof(li);
+    if (!GetLastInputInfo(&li)) return 0;
+    return (int)(GetTickCount() - li.dwTime);
+}
+
+static void notifyHigh(double cpu) {
+    g_nid.uFlags = NIF_INFO;
+    g_nid.dwInfoFlags = NIIF_WARNING;
+    strcpy(g_nid.szInfoTitle, "Guc Izleyici - Yuksek CPU");
+    snprintf(g_nid.szInfo, sizeof(g_nid.szInfo),
+             "CPU %d sn boyunca %%%.0f uzerinde.", ALERT_SUSTAIN, cpu);
+    Shell_NotifyIcon(NIM_MODIFY, &g_nid);
+}
+
+static void fmtDur(double secs, char *out, int n) {
+    int t = (int)secs, h = t / 3600, m = (t % 3600) / 60;
+    if (h > 0) snprintf(out, n, "%dsa %ddk", h, m);
+    else       snprintf(out, n, "%ddk", m);
+}
+
+/* Bugunun isi-haritasi satirindan ortalama ve en yogun saati hesapla. */
+static void todayStats(double *avg, int *busyHour, double *busyVal) {
+    *avg = -1; *busyHour = -1; *busyVal = -1;
+    int key = dayKeyOf(time(NULL));
+    for (int i = 0; i < g_heatN; i++) if (g_heat[i].dayKey == key) {
+        double sum = 0, bv = -1; int cnt = 0, bh = -1;
+        for (int h = 0; h < 24; h++) {
+            sum += g_heat[i].sum[h]; cnt += g_heat[i].cnt[h];
+            if (g_heat[i].cnt[h]) {
+                double a = g_heat[i].sum[h] / g_heat[i].cnt[h];
+                if (a > bv) { bv = a; bh = h; }
+            }
+        }
+        if (cnt) *avg = sum / cnt;
+        *busyHour = bh; *busyVal = bv;
+        return;
+    }
+}
+
 /* ---------------- Her saniye ---------------- */
 
 static void updateTray(void);   /* ileri bildirim */
@@ -351,14 +406,32 @@ static void onTick(void) {
     feed(g_cpuNow, now);
     addHeat(now, g_cpuNow);
 
-    /* enerji birikimi */
+    /* enerji + aktiflik birikimi */
     int dk = dayKeyOf(now);
     if (g_energyDay == -1) g_energyDay = dk;
-    if (dk != g_energyDay) { g_energyTodayWh = 0; g_energyDay = dk; }
+    if (dk != g_energyDay) {                 /* gun degisti -> gunluk sayaclari sifirla */
+        g_energyTodayWh = 0; g_activeSecs = 0; g_idleSecs = 0; g_energyDay = dk;
+    }
     if (elapsed > 0 && elapsed < 10) {
         double e = g_wattNow * elapsed / 3600.0;
         g_energyTotalWh += e;
         g_energyTodayWh += e;
+        if (idleMs() < IDLE_MS) g_activeSecs += elapsed; else g_idleSecs += elapsed;
+    }
+
+    /* yuksek-CPU uyarisi (esik ustunde ALERT_SUSTAIN sn surekli kalinca) */
+    if (g_cpuNow >= ALERT_THRESHOLD) {
+        g_overSecs++;
+        if (g_cpuNow > g_episodePeak) g_episodePeak = g_cpuNow;
+        if (!g_alerting && g_overSecs >= ALERT_SUSTAIN) {
+            g_alerting = 1;
+            notifyHigh(g_cpuNow);
+            if (g_alertN >= 5) { memmove(&g_alerts[0], &g_alerts[1], sizeof(Alert) * 4); g_alertN = 4; }
+            g_alerts[g_alertN].when = now; g_alerts[g_alertN].peak = g_episodePeak; g_alertN++;
+        }
+        if (g_alerting && g_alertN > 0) g_alerts[g_alertN - 1].peak = g_episodePeak;
+    } else if (g_cpuNow < ALERT_THRESHOLD - ALERT_HYSTER) {
+        g_overSecs = 0; g_alerting = 0; g_episodePeak = 0;
     }
 
     updateTray();
@@ -578,19 +651,52 @@ static void paint(HWND hwnd) {
              g_energyTotalWh / 1000.0);
     drawText(mem, 16, 106, g_fontSml, RGB(120, 210, 200), buf);
 
+    /* gunluk istatistik + oturum aktifligi */
+    {
+        double avg, bv; int bh;
+        todayStats(&avg, &bh, &bv);
+        char a1[24], a2[24];
+        fmtDur(g_activeSecs, a1, sizeof(a1));
+        fmtDur(g_idleSecs, a2, sizeof(a2));
+        if (avg >= 0)
+            snprintf(buf, sizeof(buf),
+                "Bugun ort: %%%.0f   En yogun: %02d:00 (%%%.0f)   Aktif: %s / Bosta: %s (oturum)",
+                avg, bh, bv, a1, a2);
+        else
+            snprintf(buf, sizeof(buf), "Aktif: %s / Bosta: %s (oturum)", a1, a2);
+        drawText(mem, 16, 126, g_fontSml, RGB(180, 205, 225), buf);
+    }
+
+    /* uyari satiri */
+    {
+        char al[256];
+        if (g_alertN == 0) {
+            snprintf(al, sizeof(al), "Uyari yok  (esik %%%.0f, %d sn surekli)",
+                     ALERT_THRESHOLD, ALERT_SUSTAIN);
+        } else {
+            int off = snprintf(al, sizeof(al), "Uyarilar: ");
+            for (int i = g_alertN - 1; i >= 0 && off < (int)sizeof(al) - 16; i--) {
+                char t[8]; strftime(t, sizeof(t), "%H:%M", localtime(&g_alerts[i].when));
+                off += snprintf(al + off, sizeof(al) - off, "%s(%%%.0f)  ", t, g_alerts[i].peak);
+            }
+        }
+        drawText(mem, 16, 146, g_fontSml,
+                 g_alertN ? RGB(240, 120, 120) : RGB(120, 130, 145), al);
+    }
+
     int marginL = 16, marginR = 50;
 
-    RECT live = { marginL, 136, rc.right - marginR, 256 };
+    RECT live = { marginL, 184, rc.right - marginR, 300 };
     drawText(mem, live.left, live.top - 18, g_fontSml, RGB(120, 190, 230),
              "Canli CPU kullanimi (son 2 dakika)");
     drawLive(mem, live);
 
-    RECT mins = { marginL, 296, rc.right - marginR, 456 };
+    RECT mins = { marginL, 338, rc.right - marginR, 470 };
     drawText(mem, mins.left, mins.top - 18, g_fontSml, RGB(120, 190, 230),
              "Dakika ortalamasi (son 60 dakika) - en yuksek dakika kirmizi");
     drawMinutes(mem, mins);
 
-    RECT heat = { marginL + 36, 498, rc.right - 16, 656 };
+    RECT heat = { marginL + 36, 512, rc.right - 16, 658 };
     drawText(mem, marginL, heat.top - 20, g_fontSml, RGB(120, 190, 230),
              "Gunluk isi haritasi (son 7 gun x 24 saat) - koyu=dusuk, kirmizi=yuksek");
     drawHeatmap(mem, heat);
@@ -690,7 +796,7 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE hPrev, LPSTR cmd, int show) {
     RegisterClass(&wc);
 
     HWND hwnd = CreateWindow(wc.lpszClassName, "Guc Izleyici - CPU/Guc Grafigi",
-        WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT, 920, 760,
+        WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT, 920, 800,
         NULL, NULL, hInst, NULL);
     ShowWindow(hwnd, show);
     UpdateWindow(hwnd);

@@ -22,6 +22,10 @@
   gösterir (mavi = düşük, kırmızı = yüksek). "Bilgisayarı en çok ne zaman zorluyorum?"
   sorusunu tek bakışta yanıtlar.
 - **Enerji sayacı** — gün-başı ve toplam tüketim (kWh) ile tahmini maliyet (TL).
+- **Yüksek-CPU alarmı** — CPU eşiği (varsayılan %85) belirli süre aşılınca Windows tepsi
+  bildirimi gönderir ve son aşım kayıtlarını (saat + zirve) ekranda listeler.
+- **Günlük istatistik & aktiflik** — bugünün ortalama yükü, en yoğun saati ve oturum
+  boyunca aktif/boşta süresi (`GetLastInputInfo`).
 - **Gerçek güç (Watt) ölçümü** — dizüstüde pil sürücüsünden anlık tüketim okunur
   (`IOCTL_BATTERY_QUERY_STATUS`). Okunamıyorsa CPU yüküne dayalı tahmin gösterilir.
 - **En çok yoran uygulama** — o an CPU'yu en çok kullanan process'in adı ve yüzdesi.
@@ -111,7 +115,8 @@ GucIzleyici/
 | Bellek kullanımı | `GlobalMemoryStatusEx` |
 | Pil/şarj durumu | `GetSystemPowerStatus` |
 | Gerçek güç (Watt) | `SetupDi*` + `DeviceIoControl(IOCTL_BATTERY_QUERY_STATUS)` |
-| Sistem tepsisi | `Shell_NotifyIcon` + `CreateIconIndirect` (dinamik ikon) |
+| Sistem tepsisi / bildirim | `Shell_NotifyIcon` (`NIF_INFO`) + `CreateIconIndirect` (dinamik ikon) |
+| Aktif/boşta tespiti | `GetLastInputInfo` |
 | Çizim | GDI (çift tamponlu `BitBlt`) |
 
 Veriler dairesel tamponlarda (ring buffer) tutulur: 120 saniye + 60 dakika. Her dakika
@@ -122,7 +127,8 @@ kapandığında o dakikanın ortalaması hesaplanıp dakika tamponuna eklenir.
 - [x] Günlük ısı haritası (gün × saat)
 - [x] Enerji sayacı (kWh / TL)
 - [x] Sistem tepsisi (tray) ikonu — kapatınca arka planda çalışmaya devam etme
-- [ ] Eşik aşımında Windows bildirimi (ör. CPU uzun süre %90+)
+- [x] Eşik aşımında Windows bildirimi + aşım kayıtları
+- [x] Günlük istatistik & aktif/boşta süre takibi
 - [ ] GPU yükü / sıcaklık paneli
 - [ ] Uygulama bazlı güç sıralaması (zaman içinde toplanmış)
 - [ ] Ayar dosyası (`config.ini`): örnekleme aralığı, eşik, birim fiyat, tema
