@@ -3,6 +3,16 @@
 Bu projedeki tüm önemli değişiklikler bu dosyada belgelenir.
 Format [Keep a Changelog](https://keepachangelog.com/) temel alınmıştır.
 
+## [1.1.0] - 2026-06-28
+
+### Eklenenler
+- **Günlük ısı haritası** — son 7 gün × 24 saat; renk koyuluğu o saatteki ortalama yükü gösterir.
+- **Enerji sayacı** — gün-başı ve toplam tüketim (kWh) + tahmini maliyet (TL).
+- **Sistem tepsisi (tray)** — pencere kapatılınca arka planda çalışmaya devam eder; tepsi
+  ikonu anlık CPU yüküne göre renk/yükseklik değiştirir (canlı mini ikon). Sağ tık menüsü
+  ile Göster/Çıkış.
+- Açılışta CSV'den ısı haritası ve enerji geçmişi de geri yüklenir.
+
 ## [1.0.0] - 2026-06-28
 
 ### Eklenenler

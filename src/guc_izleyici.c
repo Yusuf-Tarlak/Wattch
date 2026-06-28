@@ -7,18 +7,23 @@
  *  - Her saniye CPU kullanimi, bellek ve pil durumu olculur.
  *  - GERCEK GUC (watt): dizustuyse pil surucusunden anlik tuketim okunur
  *    (IOCTL_BATTERY_QUERY_STATUS). Okunamiyorsa CPU yukune dayali tahmin gosterilir.
+ *  - ENERJI SAYACI: gun-basi ve toplam tuketim (kWh) + tahmini maliyet (TL).
  *  - EN COK YORAN PROCESS: o an CPU'yu en cok kullanan programin adi + yuzdesi.
- *  - Ust panel: son ~2 dakikanin canli CPU% cizgi grafigi.
- *  - Alt panel: son 60 dakikanin dakika-basi ortalama CPU% cubuk grafigi;
- *    en yuksek dakika kirmizi vurgulanip saatiyle etiketlenir.
- *  - TARIHCE: tum saniyelik veri masaustundeki guc_log.csv'ye yazilir VE acilista
- *    bu dosyadan son 60 dakika/120 saniye geri yuklenir (grafik sifirlanmaz).
+ *  - Canli CPU cizgi grafigi (son ~2 dakika).
+ *  - Dakika ortalamasi cubuk grafigi (son 60 dakika); en yuksek dakika kirmizi.
+ *  - GUNLUK ISI HARITASI: son 7 gun x 24 saat; renk koyulugu = ortalama yuk.
+ *  - SISTEM TEPSISI: pencere kapatilinca arka planda calismaya devam eder; tepsi
+ *    ikonu anlik CPU yukune gore renk/yukseklik degistirir (canli mini ikon).
+ *  - Tum saniyelik veri masaustundeki guc_log.csv'ye yazilir VE acilista bu dosyadan
+ *    gecmis (grafikler + isi haritasi + enerji) geri yuklenir.
  *
  * Derleme:
- *   gcc guc_izleyici.c -o GucIzleyici.exe -mwindows -lgdi32 -lsetupapi -O2
+ *   windres src/guc_izleyici.rc -o build/res.o
+ *   gcc src/guc_izleyici.c build/res.o -o build/GucIzleyici.exe -O2 -Wall -mwindows -lgdi32 -lsetupapi
  */
 
 #include <windows.h>
+#include <shellapi.h>
 #include <tlhelp32.h>
 #include <setupapi.h>
 #include <batclass.h>
@@ -29,8 +34,15 @@
 
 #define SEC_HISTORY   120   /* canli grafik: son 120 saniye */
 #define MIN_HISTORY    60   /* dakika grafigi: son 60 dakika */
+#define HEAT_DAYS       7   /* isi haritasi: son 7 gun       */
 #define MAX_PROC     4096
 #define ID_TIMER        1
+#define TL_PER_KWH    2.5   /* tahmini elektrik birim fiyati (TL/kWh) */
+
+/* Tepsi (tray) mesaj/komut kimlikleri */
+#define WM_TRAYICON  (WM_APP + 1)
+#define ID_TRAY_SHOW 1001
+#define ID_TRAY_EXIT 1002
 
 /* ---- Saniyelik (canli) gecmis: dairesel tampon ---- */
 static double  g_sec[SEC_HISTORY];
@@ -45,6 +57,16 @@ static int     g_minCount = 0, g_minHead = 0;
 static double  g_curMinSum = 0.0;
 static int     g_curMinN   = 0;
 static int     g_curMinIdx = -1;
+
+/* ---- Gunluk isi haritasi (kronolojik liste; en eski -> en yeni) ---- */
+typedef struct { int dayKey; time_t dayTime; double sum[24]; int cnt[24]; } HeatDay;
+static HeatDay g_heat[HEAT_DAYS];
+static int     g_heatN = 0;
+
+/* ---- Enerji sayaci ---- */
+static double  g_energyTodayWh = 0.0;
+static double  g_energyTotalWh = 0.0;
+static int     g_energyDay = -1;
 
 /* ---- Anlik durum ---- */
 static double  g_cpuNow = 0.0, g_memNow = 0.0;
@@ -65,15 +87,22 @@ static int       g_prevProcN = 0;
 static ULONGLONG g_lastTick = 0;
 static int       g_ncpu = 1;
 
-static FILE     *g_log = NULL;
+/* ---- Tepsi durumu ---- */
+static NOTIFYICONDATA g_nid;
+static HICON          g_trayIcon = NULL;
+static int            g_inTray   = 0;
 
-/* Pil cihaz arayuzu GUID'i (MinGW sembolu saglamadigi icin elle tanimli). */
-static const GUID kBatteryGuid =
-    { 0x72631e54, 0x78a4, 0x11d0, { 0xbc, 0xf7, 0x00, 0xaa, 0x00, 0xb7, 0xb3, 0x2a } };
+static FILE     *g_log = NULL;
 
 static ULONGLONG ft2ull(FILETIME ft) {
     ULARGE_INTEGER u; u.LowPart = ft.dwLowDateTime; u.HighPart = ft.dwHighDateTime;
     return u.QuadPart;
+}
+
+/* Yerel takvime gore benzersiz gun anahtari. */
+static int dayKeyOf(time_t t) {
+    struct tm *tm = localtime(&t);
+    return tm->tm_year * 366 + tm->tm_yday;
 }
 
 /* ---------------- Olcum fonksiyonlari ---------------- */
@@ -111,6 +140,10 @@ static void samplePower(void) {
     else
         snprintf(g_powLine, sizeof(g_powLine), "Guc: %s  |  Pil: %%%d", kaynak, ps.BatteryLifePercent);
 }
+
+/* Pil cihaz arayuzu GUID'i (MinGW sembolu saglamadigi icin elle tanimli). */
+static const GUID kBatteryGuid =
+    { 0x72631e54, 0x78a4, 0x11d0, { 0xbc, 0xf7, 0x00, 0xaa, 0x00, 0xb7, 0xb3, 0x2a } };
 
 /* Pil surucusunden anlik gercek tuketimi (Watt) oku. Yoksa -1 doner. */
 static double getBatteryWatts(void) {
@@ -227,7 +260,31 @@ static void pushSecond(double v) {
     if (g_secCount < SEC_HISTORY) g_secCount++;
 }
 
-/* Tek bir (cpu, zaman) verisini gecmise isle. Hem canli replay hem tarihce yukleme kullanir. */
+/* Isi haritasina (gun x saat) bir olcum ekle. Veri kronolojik gelir. */
+static void addHeat(time_t when, double cpu) {
+    struct tm *tm = localtime(&when);
+    int key = tm->tm_year * 366 + tm->tm_yday;
+    int hour = tm->tm_hour;
+
+    int slot = -1;
+    for (int i = 0; i < g_heatN; i++)
+        if (g_heat[i].dayKey == key) { slot = i; break; }
+
+    if (slot < 0) {
+        if (g_heatN == HEAT_DAYS) {                 /* en eski gunu dusur, kaydir */
+            memmove(&g_heat[0], &g_heat[1], sizeof(HeatDay) * (HEAT_DAYS - 1));
+            g_heatN = HEAT_DAYS - 1;
+        }
+        slot = g_heatN++;
+        memset(&g_heat[slot], 0, sizeof(HeatDay));
+        g_heat[slot].dayKey  = key;
+        g_heat[slot].dayTime = when;
+    }
+    g_heat[slot].sum[hour] += cpu;
+    g_heat[slot].cnt[hour] += 1;
+}
+
+/* Tek bir (cpu, zaman) verisini grafiklere isle (canli + tarihce ortak). */
 static void feed(double cpu, time_t when) {
     pushSecond(cpu);
     int minIdx = (int)(when / 60);
@@ -239,25 +296,42 @@ static void feed(double cpu, time_t when) {
     g_curMinSum += cpu; g_curMinN++;
 }
 
-/* Acilista CSV'den gecmisi geri yukle. */
+/* Acilista CSV'den gecmisi geri yukle (grafikler + isi haritasi + enerji). */
 static void loadHistory(const char *path) {
     FILE *f = fopen(path, "r");
     if (!f) return;
     char line[256];
+    time_t prev = 0;
+    int todayKey = dayKeyOf(time(NULL));
     while (fgets(line, sizeof(line), f)) {
-        int Y, Mo, D, h, m, s; double cpu;
-        if (sscanf(line, "%d-%d-%d %d:%d:%d,%lf", &Y, &Mo, &D, &h, &m, &s, &cpu) == 7) {
-            struct tm tm; memset(&tm, 0, sizeof(tm));
-            tm.tm_year = Y - 1900; tm.tm_mon = Mo - 1; tm.tm_mday = D;
-            tm.tm_hour = h; tm.tm_min = m; tm.tm_sec = s; tm.tm_isdst = -1;
-            time_t when = mktime(&tm);
-            if (when != (time_t)-1) feed(cpu, when);
-        }
+        int Y, Mo, D, h, m, s; double cpu, mem, watt;
+        int n = sscanf(line, "%d-%d-%d %d:%d:%d,%lf,%lf,%lf",
+                       &Y, &Mo, &D, &h, &m, &s, &cpu, &mem, &watt);
+        if (n < 7) continue;                         /* baslik/bozuk satir */
+        struct tm tm; memset(&tm, 0, sizeof(tm));
+        tm.tm_year = Y - 1900; tm.tm_mon = Mo - 1; tm.tm_mday = D;
+        tm.tm_hour = h; tm.tm_min = m; tm.tm_sec = s; tm.tm_isdst = -1;
+        time_t when = mktime(&tm);
+        if (when == (time_t)-1) continue;
+
+        if (n < 9) watt = estimateWatts(cpu);        /* eski 3 kolonlu kayit */
+
+        feed(cpu, when);
+        addHeat(when, cpu);
+
+        double dt = (prev && when > prev && (when - prev) <= 5) ? (double)(when - prev) : 1.0;
+        prev = when;
+        double e = watt * dt / 3600.0;               /* Wh */
+        g_energyTotalWh += e;
+        if (dayKeyOf(when) == todayKey) g_energyTodayWh += e;
     }
     fclose(f);
+    g_energyDay = todayKey;
 }
 
 /* ---------------- Her saniye ---------------- */
+
+static void updateTray(void);   /* ileri bildirim */
 
 static void onTick(void) {
     ULONGLONG nowTick = GetTickCount64();
@@ -275,6 +349,19 @@ static void onTick(void) {
 
     time_t now = time(NULL);
     feed(g_cpuNow, now);
+    addHeat(now, g_cpuNow);
+
+    /* enerji birikimi */
+    int dk = dayKeyOf(now);
+    if (g_energyDay == -1) g_energyDay = dk;
+    if (dk != g_energyDay) { g_energyTodayWh = 0; g_energyDay = dk; }
+    if (elapsed > 0 && elapsed < 10) {
+        double e = g_wattNow * elapsed / 3600.0;
+        g_energyTotalWh += e;
+        g_energyTodayWh += e;
+    }
+
+    updateTray();
 
     if (g_log) {
         char ts[32];
@@ -282,6 +369,63 @@ static void onTick(void) {
         fprintf(g_log, "%s,%.1f,%.1f,%.1f\n", ts, g_cpuNow, g_memNow, g_wattNow);
         fflush(g_log);
     }
+}
+
+/* ---------------- Tepsi (tray) ---------------- */
+
+/* Anlik CPU yukune gore kucuk, renkli/yuksekligi degisen 16x16 tepsi ikonu cizer. */
+static HICON makeTrayIcon(double cpu) {
+    const int sz = 16;
+    HDC sdc = GetDC(NULL);
+    HDC dc  = CreateCompatibleDC(sdc);
+    HBITMAP color = CreateCompatibleBitmap(sdc, sz, sz);
+    HBITMAP mask  = CreateBitmap(sz, sz, 1, 1, NULL);
+    HGDIOBJ ob = SelectObject(dc, color);
+
+    RECT r = { 0, 0, sz, sz };
+    HBRUSH bg = CreateSolidBrush(RGB(22, 28, 38));
+    FillRect(dc, &r, bg); DeleteObject(bg);
+
+    int bh = (int)(cpu / 100.0 * (sz - 2));
+    COLORREF c = (cpu >= 80) ? RGB(240, 70, 70) :
+                 (cpu >= 50) ? RGB(230, 150, 60) : RGB(80, 200, 255);
+    HBRUSH br = CreateSolidBrush(c);
+    RECT bar = { 2, sz - 1 - bh, sz - 2, sz - 1 };
+    FillRect(dc, &bar, br); DeleteObject(br);
+    SelectObject(dc, ob);
+
+    HDC mdc = CreateCompatibleDC(sdc);
+    HGDIOBJ om = SelectObject(mdc, mask);
+    RECT mr = { 0, 0, sz, sz };
+    FillRect(mdc, &mr, (HBRUSH)GetStockObject(BLACK_BRUSH));  /* opak */
+    SelectObject(mdc, om);
+
+    ICONINFO ii; memset(&ii, 0, sizeof(ii));
+    ii.fIcon = TRUE; ii.hbmColor = color; ii.hbmMask = mask;
+    HICON ic = CreateIconIndirect(&ii);
+
+    DeleteDC(dc); DeleteDC(mdc);
+    DeleteObject(color); DeleteObject(mask);
+    ReleaseDC(NULL, sdc);
+    return ic;
+}
+
+static void updateTray(void) {
+    HICON ic = makeTrayIcon(g_cpuNow);
+    g_nid.uFlags = NIF_ICON | NIF_TIP | NIF_MESSAGE;
+    g_nid.hIcon  = ic;
+    snprintf(g_nid.szTip, sizeof(g_nid.szTip),
+             "Guc Izleyici  -  CPU %%%.0f  |  %.1f W", g_cpuNow, g_wattNow);
+    Shell_NotifyIcon(NIM_MODIFY, &g_nid);
+    if (g_trayIcon) DestroyIcon(g_trayIcon);
+    g_trayIcon = ic;
+}
+
+static void showFromTray(HWND hwnd) {
+    ShowWindow(hwnd, SW_SHOW);
+    ShowWindow(hwnd, SW_RESTORE);
+    SetForegroundWindow(hwnd);
+    g_inTray = 0;
 }
 
 /* ---------------- Cizim ---------------- */
@@ -360,6 +504,51 @@ static void drawMinutes(HDC hdc, RECT r) {
     }
 }
 
+/* Yuk degerini (0..100) mavi -> turuncu -> kirmizi isi rengine cevir. */
+static COLORREF heatColor(double v) {
+    if (v < 0) return RGB(35, 42, 54);     /* veri yok */
+    double t = v / 100.0; if (t > 1) t = 1;
+    int r, g, b;
+    if (t < 0.5) { double k = t / 0.5;
+        r = (int)(40 + (230 - 40) * k); g = (int)(90 + (150 - 90) * k); b = (int)(160 + (60 - 160) * k);
+    } else { double k = (t - 0.5) / 0.5;
+        r = 230; g = (int)(150 + (60 - 150) * k); b = 60;
+    }
+    return RGB(r, g, b);
+}
+
+static void drawHeatmap(HDC hdc, RECT r) {
+    static const char *wd[7] = { "Paz", "Pzt", "Sal", "Car", "Per", "Cum", "Cmt" };
+    if (g_heatN < 1) {
+        drawText(hdc, r.left, r.top, g_fontSml, RGB(140, 150, 165), "(henuz veri yok)");
+        return;
+    }
+    int rows = g_heatN, cols = 24;
+    double cw = (double)(r.right - r.left) / cols;
+    double ch = (double)(r.bottom - r.top) / rows;
+
+    for (int d = 0; d < rows; d++) {
+        struct tm *tm = localtime(&g_heat[d].dayTime);
+        drawText(hdc, r.left - 34, r.top + (int)(d * ch) + (int)(ch / 2) - 8,
+                 g_fontSml, RGB(150, 160, 175), wd[tm->tm_wday % 7]);
+        for (int h = 0; h < cols; h++) {
+            double avg = g_heat[d].cnt[h] ? g_heat[d].sum[h] / g_heat[d].cnt[h] : -1;
+            int x = r.left + (int)(h * cw), y = r.top + (int)(d * ch);
+            int x2 = r.left + (int)((h + 1) * cw) - 1, y2 = r.top + (int)((d + 1) * ch) - 1;
+            HBRUSH br = CreateSolidBrush(heatColor(avg));
+            RECT cell = { x, y, x2, y2 };
+            FillRect(hdc, &cell, br); DeleteObject(br);
+        }
+    }
+    /* saat etiketleri */
+    int marks[] = { 0, 6, 12, 18, 23 };
+    for (int i = 0; i < 5; i++) {
+        char lbl[8]; snprintf(lbl, sizeof(lbl), "%02d", marks[i]);
+        drawText(hdc, r.left + (int)(marks[i] * cw), r.bottom + 4,
+                 g_fontSml, RGB(140, 150, 165), lbl);
+    }
+}
+
 static void paint(HWND hwnd) {
     PAINTSTRUCT ps; HDC hdc = BeginPaint(hwnd, &ps);
     RECT rc; GetClientRect(hwnd, &rc);
@@ -373,7 +562,7 @@ static void paint(HWND hwnd) {
 
     char buf[MAX_PATH + 64];
     snprintf(buf, sizeof(buf), "CPU: %%%.0f     Bellek: %%%.0f", g_cpuNow, g_memNow);
-    drawText(mem, 16, 10, g_fontBig, RGB(230, 235, 245), buf);
+    drawText(mem, 16, 8, g_fontBig, RGB(230, 235, 245), buf);
 
     drawText(mem, 16, 46, g_fontSml, RGB(150, 200, 160), g_powLine);
 
@@ -384,19 +573,30 @@ static void paint(HWND hwnd) {
     snprintf(buf, sizeof(buf), "En cok yoran: %s  (%%%.0f)", g_topProc, g_topProcPct);
     drawText(mem, 16, 86, g_fontSml, RGB(210, 180, 230), buf);
 
+    snprintf(buf, sizeof(buf), "Bugun: %.2f kWh (~%.2f TL)    Toplam: %.2f kWh",
+             g_energyTodayWh / 1000.0, g_energyTodayWh / 1000.0 * TL_PER_KWH,
+             g_energyTotalWh / 1000.0);
+    drawText(mem, 16, 106, g_fontSml, RGB(120, 210, 200), buf);
+
     int marginL = 16, marginR = 50;
-    RECT live = { marginL, 130, rc.right - marginR, 280 };
+
+    RECT live = { marginL, 136, rc.right - marginR, 256 };
     drawText(mem, live.left, live.top - 18, g_fontSml, RGB(120, 190, 230),
              "Canli CPU kullanimi (son 2 dakika)");
     drawLive(mem, live);
 
-    RECT mins = { marginL, live.bottom + 40, rc.right - marginR, rc.bottom - 40 };
+    RECT mins = { marginL, 296, rc.right - marginR, 456 };
     drawText(mem, mins.left, mins.top - 18, g_fontSml, RGB(120, 190, 230),
              "Dakika ortalamasi (son 60 dakika) - en yuksek dakika kirmizi");
     drawMinutes(mem, mins);
 
-    drawText(mem, marginL, rc.bottom - 26, g_fontSml, RGB(110, 120, 135),
-             "Veriler guc_log.csv'ye kaydediliyor ve acilista geri yukleniyor.");
+    RECT heat = { marginL + 36, 498, rc.right - 16, 656 };
+    drawText(mem, marginL, heat.top - 20, g_fontSml, RGB(120, 190, 230),
+             "Gunluk isi haritasi (son 7 gun x 24 saat) - koyu=dusuk, kirmizi=yuksek");
+    drawHeatmap(mem, heat);
+
+    drawText(mem, marginL, rc.bottom - 24, g_fontSml, RGB(110, 120, 135),
+             "Pencereyi kapatinca tepsiye kuculuyor. Cikis: tepsi ikonuna sag tik > Cikis.");
 
     BitBlt(hdc, 0, 0, rc.right, rc.bottom, mem, 0, 0, SRCCOPY);
     SelectObject(mem, oldBmp); DeleteObject(bmp); DeleteDC(mem);
@@ -414,14 +614,54 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         g_ncpu = si.dwNumberOfProcessors > 0 ? si.dwNumberOfProcessors : 1;
         sampleCpu();
         g_lastTick = GetTickCount64();
+
+        /* tepsi ikonu */
+        memset(&g_nid, 0, sizeof(g_nid));
+        g_nid.cbSize = sizeof(g_nid);
+        g_nid.hWnd = hwnd;
+        g_nid.uID = 1;
+        g_nid.uFlags = NIF_ICON | NIF_TIP | NIF_MESSAGE;
+        g_nid.uCallbackMessage = WM_TRAYICON;
+        g_nid.hIcon = LoadIcon(NULL, IDI_APPLICATION);
+        strcpy(g_nid.szTip, "Guc Izleyici");
+        Shell_NotifyIcon(NIM_ADD, &g_nid);
+
         SetTimer(hwnd, ID_TIMER, 1000, NULL);
         return 0;
     }
     case WM_TIMER:    onTick(); InvalidateRect(hwnd, NULL, FALSE); return 0;
     case WM_ERASEBKGND: return 1;
     case WM_PAINT:    paint(hwnd); return 0;
+
+    case WM_TRAYICON:
+        if (lp == WM_LBUTTONDBLCLK) {
+            showFromTray(hwnd);
+        } else if (lp == WM_RBUTTONUP) {
+            POINT pt; GetCursorPos(&pt);
+            HMENU m = CreatePopupMenu();
+            AppendMenu(m, MF_STRING, ID_TRAY_SHOW, "Goster");
+            AppendMenu(m, MF_SEPARATOR, 0, NULL);
+            AppendMenu(m, MF_STRING, ID_TRAY_EXIT, "Cikis");
+            SetForegroundWindow(hwnd);
+            TrackPopupMenu(m, TPM_RIGHTBUTTON, pt.x, pt.y, 0, hwnd, NULL);
+            DestroyMenu(m);
+        }
+        return 0;
+
+    case WM_COMMAND:
+        if (LOWORD(wp) == ID_TRAY_SHOW) showFromTray(hwnd);
+        else if (LOWORD(wp) == ID_TRAY_EXIT) DestroyWindow(hwnd);
+        return 0;
+
+    case WM_CLOSE:                       /* kapatma -> tepsiye kucul */
+        ShowWindow(hwnd, SW_HIDE);
+        g_inTray = 1;
+        return 0;
+
     case WM_DESTROY:
         KillTimer(hwnd, ID_TIMER);
+        Shell_NotifyIcon(NIM_DELETE, &g_nid);
+        if (g_trayIcon) DestroyIcon(g_trayIcon);
         DeleteObject(g_fontBig); DeleteObject(g_fontSml);
         if (g_log) fclose(g_log);
         PostQuitMessage(0); return 0;
@@ -446,10 +686,11 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE hPrev, LPSTR cmd, int show) {
     wc.hInstance     = hInst;
     wc.hCursor       = LoadCursor(NULL, IDC_ARROW);
     wc.lpszClassName = "GucIzleyiciWnd";
+    wc.hIcon         = LoadIcon(hInst, MAKEINTRESOURCE(1));
     RegisterClass(&wc);
 
     HWND hwnd = CreateWindow(wc.lpszClassName, "Guc Izleyici - CPU/Guc Grafigi",
-        WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT, 920, 640,
+        WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT, 920, 760,
         NULL, NULL, hInst, NULL);
     ShowWindow(hwnd, show);
     UpdateWindow(hwnd);

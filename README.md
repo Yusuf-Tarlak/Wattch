@@ -18,13 +18,19 @@
 - **Canlı CPU grafiği** — son 2 dakikanın saniyelik CPU kullanımı, akıcı çizgi grafiği.
 - **Dakika analizi** — son 60 dakikanın dakika-başı ortalaması çubuk grafiği. Bilgisayarın
   **en çok güç harcadığı dakika kırmızı**, yoğun (%80+) dakikalar **turuncu** vurgulanır.
+- **Günlük ısı haritası** — son 7 gün × 24 saat; renk koyuluğu o saatteki ortalama yükü
+  gösterir (mavi = düşük, kırmızı = yüksek). "Bilgisayarı en çok ne zaman zorluyorum?"
+  sorusunu tek bakışta yanıtlar.
+- **Enerji sayacı** — gün-başı ve toplam tüketim (kWh) ile tahmini maliyet (TL).
 - **Gerçek güç (Watt) ölçümü** — dizüstüde pil sürücüsünden anlık tüketim okunur
   (`IOCTL_BATTERY_QUERY_STATUS`). Okunamıyorsa CPU yüküne dayalı tahmin gösterilir.
 - **En çok yoran uygulama** — o an CPU'yu en çok kullanan process'in adı ve yüzdesi.
+- **Sistem tepsisi & arka plan** — pencereyi kapatınca tepsiye küçülüp çalışmaya devam eder.
+  Tepsi ikonu anlık CPU yüküne göre **renk ve yükseklik** değiştirir (canlı mini grafik).
 - **Bellek & pil durumu** — anlık bellek kullanımı ve şarj/pil bilgisi.
-- **Kalıcı geçmiş** — tüm veriler `guc_log.csv`'ye yazılır ve **açılışta geri yüklenir**;
-  programı kapatıp açtığınızda grafik kaldığı yerden devam eder.
-- **Hafif & bağımlılıksız** — yalnızca Windows API kullanır, ~90 KB tek `.exe`, ~12 MB RAM.
+- **Kalıcı geçmiş** — tüm veriler `guc_log.csv`'ye yazılır ve **açılışta geri yüklenir**
+  (grafikler + ısı haritası + enerji); program kaldığı yerden devam eder.
+- **Hafif & bağımlılıksız** — yalnızca Windows API kullanır, ~100 KB tek `.exe`, ~15 MB RAM.
 - **Akıcı çizim** — çift tamponlama (double buffering) ile titremesiz.
 
 ## 📏 "Güç" nasıl ölçülüyor?
@@ -105,6 +111,7 @@ GucIzleyici/
 | Bellek kullanımı | `GlobalMemoryStatusEx` |
 | Pil/şarj durumu | `GetSystemPowerStatus` |
 | Gerçek güç (Watt) | `SetupDi*` + `DeviceIoControl(IOCTL_BATTERY_QUERY_STATUS)` |
+| Sistem tepsisi | `Shell_NotifyIcon` + `CreateIconIndirect` (dinamik ikon) |
 | Çizim | GDI (çift tamponlu `BitBlt`) |
 
 Veriler dairesel tamponlarda (ring buffer) tutulur: 120 saniye + 60 dakika. Her dakika
@@ -112,11 +119,14 @@ kapandığında o dakikanın ortalaması hesaplanıp dakika tamponuna eklenir.
 
 ## 🗺️ Yol haritası
 
-- [ ] Sistem tepsisi (tray) ikonu — kapatınca arka planda çalışmaya devam etme
+- [x] Günlük ısı haritası (gün × saat)
+- [x] Enerji sayacı (kWh / TL)
+- [x] Sistem tepsisi (tray) ikonu — kapatınca arka planda çalışmaya devam etme
 - [ ] Eşik aşımında Windows bildirimi (ör. CPU uzun süre %90+)
 - [ ] GPU yükü / sıcaklık paneli
-- [ ] Saat-başı ve gün-başı özet görünümü
-- [ ] Açık/koyu tema ve ayarlanabilir örnekleme aralığı
+- [ ] Uygulama bazlı güç sıralaması (zaman içinde toplanmış)
+- [ ] Ayar dosyası (`config.ini`): örnekleme aralığı, eşik, birim fiyat, tema
+- [ ] Açık/koyu tema ve İngilizce/Türkçe dil seçeneği
 
 ## 📝 Lisans
 
