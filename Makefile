@@ -1,11 +1,11 @@
-# Guc Izleyici - build (MinGW-w64 / gcc)
+# Wattch - build (MinGW-w64 / gcc)
 # Hem Windows (native mingw32-make) hem Unix/MSYS2 uzerinde calisir.
 CC      := gcc
 WINDRES := windres
-SRC     := src/guc_izleyici.c
-RC      := src/guc_izleyici.rc
+SRC     := src/wattch.c
+RC      := src/wattch.rc
 RES     := build/res.o
-OUT     := build/GucIzleyici.exe
+OUT     := build/Wattch.exe
 CFLAGS  := -O2 -Wall -mwindows
 LIBS    := -lgdi32 -lsetupapi -liphlpapi
 

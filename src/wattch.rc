@@ -39,11 +39,11 @@ BEGIN
         BLOCK "040904b0"
         BEGIN
             VALUE "CompanyName",      "Yusuf Tarlak"
-            VALUE "FileDescription",  "Guc Izleyici - CPU & guc aktivite monitoru"
+            VALUE "FileDescription",  "Wattch - CPU & guc aktivite monitoru"
             VALUE "FileVersion",      "1.8.1.0"
-            VALUE "InternalName",     "GucIzleyici"
-            VALUE "OriginalFilename", "GucIzleyici.exe"
-            VALUE "ProductName",      "Guc Izleyici"
+            VALUE "InternalName",     "Wattch"
+            VALUE "OriginalFilename", "Wattch.exe"
+            VALUE "ProductName",      "Wattch"
             VALUE "ProductVersion",   "1.8.1.0"
         END
     END

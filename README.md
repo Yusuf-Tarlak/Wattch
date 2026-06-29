@@ -1,15 +1,15 @@
-# Güç İzleyici ⚡
+# Wattch ⚡
 
-> Bilgisayarın CPU/güç aktivitesini gerçek zamanlı izleyen, **bağımlılıksız** native Windows uygulaması — saf C (Win32 + GDI).
+> Bilgisayarın nabzını tutan, **bağımlılıksız** native Windows sistem & güç monitörü — saf C (Win32 + GDI).
 >
-> *A lightweight, dependency-free Windows CPU & power activity monitor written in pure C (Win32 + GDI).*
+> *A lightweight, dependency-free Windows system & power monitor written in pure C (Win32 + GDI).*
 
-![Build](https://img.shields.io/github/actions/workflow/status/KULLANICI_ADIN/GucIzleyici/build.yml?branch=main)
+![Build](https://img.shields.io/github/actions/workflow/status/Yusuf-Tarlak/Wattch/build.yml?branch=main)
 ![Language](https://img.shields.io/badge/dil-C%20(C99)-blue)
 ![Platform](https://img.shields.io/badge/platform-Windows-0078D6)
 ![License](https://img.shields.io/badge/lisans-MIT-green)
 
-![Güç İzleyici ekran görüntüsü](docs/screenshot.png)
+![Wattch ekran görüntüsü](docs/screenshot.png)
 
 > Arayüz **Türkçe ve İngilizce** — tepsi menüsünden anında değiştirilebilir.
 > *The UI is available in Turkish and English (switchable from the tray menu).*
@@ -45,18 +45,18 @@
 - **Ayarlar penceresi** — eşik, eşik süresi, boşta süresi, birim fiyat, para birimi, ölçüm
   aralığı, dil ve tema için uygulama içi diyalog. Pencerenin sağ üstündeki **Ayarlar...**
   düğmesi, **F2** kısayolu veya tepsi menüsünden açılır; **Tamam** ile anında uygulanır ve
-  `guc_config.ini`'ye yazılır (yeniden başlatma gerekmez). Dosya yoksa açıklamalı varsayılan
+  `wattch_config.ini`'ye yazılır (yeniden başlatma gerekmez). Dosya yoksa açıklamalı varsayılan
   oluşturulur.
 - **Tepsi menüsü** — ekran görüntüsünü BMP kaydet, ayarlar penceresini aç, log klasörünü aç.
 - **Çok dilli (TR/EN)** — arayüz Türkçe veya İngilizce; tepsi menüsünden anında değiştirilir
-  ve seçim `guc_config.ini`'ye yazılır.
+  ve seçim `wattch_config.ini`'ye yazılır.
 - **Gerçek güç (Watt) ölçümü** — dizüstüde pil sürücüsünden anlık tüketim okunur
   (`IOCTL_BATTERY_QUERY_STATUS`). Okunamıyorsa CPU yüküne dayalı tahmin gösterilir.
 - **En çok yoran uygulama** — o an CPU'yu en çok kullanan process'in adı ve yüzdesi.
 - **Sistem tepsisi & arka plan** — pencereyi kapatınca tepsiye küçülüp çalışmaya devam eder.
   Tepsi ikonu anlık CPU yüküne göre **renk ve yükseklik** değiştirir (canlı mini grafik).
 - **Bellek & pil durumu** — anlık bellek kullanımı ve şarj/pil bilgisi.
-- **Kalıcı geçmiş** — tüm veriler `guc_log.csv`'ye yazılır ve **açılışta geri yüklenir**
+- **Kalıcı geçmiş** — tüm veriler `wattch_log.csv`'ye yazılır ve **açılışta geri yüklenir**
   (grafikler + ısı haritası + enerji); program kaldığı yerden devam eder.
 - **Hafif & bağımlılıksız** — yalnızca Windows API kullanır, ~100 KB tek `.exe`, ~15 MB RAM.
 - **Akıcı çizim** — çift tamponlama (double buffering) ile titremesiz.
@@ -80,7 +80,7 @@ Gereksinim: **MinGW-w64** (gcc). Önerilen dağıtım: [WinLibs](https://winlibs
 
 ### Yöntem 1 — PowerShell script (en kolay)
 ```powershell
-.\build.ps1          # derler -> build\GucIzleyici.exe
+.\build.ps1          # derler -> build\Wattch.exe
 .\build.ps1 -Run     # derler ve çalıştırır
 ```
 
@@ -93,17 +93,17 @@ make clean      # build/ klasörünü temizler
 
 ### Yöntem 3 — Elle (tek satır)
 ```bash
-windres src/guc_izleyici.rc -o build/res.o
-gcc src/guc_izleyici.c build/res.o -o build/GucIzleyici.exe -O2 -Wall -mwindows -lgdi32 -lsetupapi -liphlpapi
+windres src/wattch.rc -o build/res.o
+gcc src/wattch.c build/res.o -o build/Wattch.exe -O2 -Wall -mwindows -lgdi32 -lsetupapi -liphlpapi
 ```
 
 > İkon/sürüm bilgisine ihtiyacınız yoksa kaynak dosyayı tek başına da derleyebilirsiniz:
-> `gcc src/guc_izleyici.c -o GucIzleyici.exe -mwindows -lgdi32 -lsetupapi -liphlpapi -O2`
+> `gcc src/wattch.c -o Wattch.exe -mwindows -lgdi32 -lsetupapi -liphlpapi -O2`
 
 ## 🚀 Kullanım
 
-`GucIzleyici.exe`'yi çalıştırın. Uygulama hemen ölçmeye başlar; pencereyi kapatınca durur.
-Veriler masaüstünüzde `guc_log.csv` olarak birikir.
+`Wattch.exe`'yi çalıştırın. Uygulama hemen ölçmeye başlar; pencereyi kapatınca durur.
+Veriler masaüstünüzde `wattch_log.csv` olarak birikir.
 
 ### CSV biçimi
 ```
@@ -112,8 +112,8 @@ zaman,cpu_yuzde,bellek_yuzde,guc_watt
 ```
 Bu dosyayı Excel/LibreOffice ile açıp geçmiş analizini kendiniz de yapabilirsiniz.
 
-### Ayarlar (`guc_config.ini`)
-İlk çalıştırmada `.exe`'nin yanında açıklamalı bir `guc_config.ini` oluşturulur:
+### Ayarlar (`wattch_config.ini`)
+İlk çalıştırmada `.exe`'nin yanında açıklamalı bir `wattch_config.ini` oluşturulur:
 
 ```ini
 [ayarlar]
@@ -136,10 +136,10 @@ Bu dosyayı elle düzenleyebilir ya da tepsi ikonuna sağ tıklayıp **Ayarlar..
 ## 📁 Proje yapısı
 
 ```
-GucIzleyici/
+Wattch/
 ├─ src/
-│  ├─ guc_izleyici.c     # tüm uygulama (tek dosya)
-│  ├─ guc_izleyici.rc    # ikon + sürüm bilgisi + ayarlar diyaloğu kaynağı
+│  ├─ wattch.c     # tüm uygulama (tek dosya)
+│  ├─ wattch.rc    # ikon + sürüm bilgisi + ayarlar diyaloğu kaynağı
 │  ├─ resource.h         # diyalog/kontrol kimlikleri
 │  └─ app.ico            # uygulama ikonu
 ├─ docs/
@@ -183,7 +183,7 @@ kapandığında o dakikanın ortalaması hesaplanıp dakika tamponuna eklenir.
 - [x] Uygulama bazlı CPU sıralaması (oturum)
 - [x] Ağ trafiği izleme (indir/yükle)
 - [x] Disk I/O izleme (oku/yaz)
-- [x] Ayar dosyası (`guc_config.ini`)
+- [x] Ayar dosyası (`wattch_config.ini`)
 - [x] Ekran görüntüsü kaydetme (tepsi menüsü)
 - [x] GPU yükü / sıcaklık / güç (NVIDIA)
 - [x] İngilizce/Türkçe dil seçeneği

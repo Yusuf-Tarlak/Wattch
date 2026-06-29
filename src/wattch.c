@@ -92,10 +92,10 @@ static const char *STR[S_COUNT][2] = {
      { "Log Klasorunu Ac", "Open Log Folder" },
      { "Dil: English", "Language: Turkce" },
      { "Cikis", "Exit" },
-     { "Guc Izleyici - Yuksek CPU", "Power Monitor - High CPU" },
+     { "Wattch - Yuksek CPU", "Wattch - High CPU" },
      { "CPU %d sn boyunca %%%.0f uzerinde.", "CPU above the limit for %d s (now %.0f%%)." },
      { "Goruntu masaustune kaydedildi.", "Image saved to Desktop." },
-     { "Guc Izleyici", "Power Monitor" },
+     { "Wattch", "Wattch" },
      { "Ayarlar", "Settings" },
      { "Uyari esigi (%):", "Alert threshold (%):" },
      { "Esik suresi (sn):", "Sustain time (s):" },
@@ -727,7 +727,7 @@ static void updateTray(void) {
     g_nid.uFlags = NIF_ICON | NIF_TIP | NIF_MESSAGE;
     g_nid.hIcon  = ic;
     snprintf(g_nid.szTip, sizeof(g_nid.szTip),
-             "Guc Izleyici  -  CPU %%%.0f  |  %.1f W", g_cpuNow, g_wattNow);
+             "Wattch  -  CPU %%%.0f  |  %.1f W", g_cpuNow, g_wattNow);
     Shell_NotifyIcon(NIM_MODIFY, &g_nid);
     if (g_trayIcon) DestroyIcon(g_trayIcon);
     g_trayIcon = ic;
@@ -770,7 +770,7 @@ static void saveSnapshot(HWND hwnd) {
         char ts[32];
         time_t now = time(NULL);
         strftime(ts, sizeof(ts), "%Y%m%d_%H%M%S", localtime(&now));
-        snprintf(path, sizeof(path), "%.200s\\guc_goruntu_%.20s.bmp", g_deskPath, ts);
+        snprintf(path, sizeof(path), "%.200s\\wattch_goruntu_%.20s.bmp", g_deskPath, ts);
         FILE *f = fopen(path, "wb");
         if (f) {
             BITMAPFILEHEADER fh; memset(&fh, 0, sizeof(fh));
@@ -1151,7 +1151,7 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         g_nid.uFlags = NIF_ICON | NIF_TIP | NIF_MESSAGE;
         g_nid.uCallbackMessage = WM_TRAYICON;
         g_nid.hIcon = LoadIcon(NULL, IDI_APPLICATION);
-        strcpy(g_nid.szTip, "Guc Izleyici");
+        strcpy(g_nid.szTip, "Wattch");
         Shell_NotifyIcon(NIM_ADD, &g_nid);
 
         InitializeCriticalSection(&g_gpuLock);
@@ -1233,13 +1233,13 @@ static void loadConfig(void) {
     GetModuleFileName(NULL, ini, MAX_PATH);
     char *p = strrchr(ini, '\\');
     if (p) *(p + 1) = 0; else ini[0] = 0;
-    strncat(ini, "guc_config.ini", MAX_PATH - strlen(ini) - 1);
+    strncat(ini, "wattch_config.ini", MAX_PATH - strlen(ini) - 1);
 
     if (GetFileAttributes(ini) == INVALID_FILE_ATTRIBUTES) {
         FILE *f = fopen(ini, "w");
         if (f) {
             fprintf(f,
-                "; Guc Izleyici ayarlari\n"
+                "; Wattch ayarlari\n"
                 "[ayarlar]\n"
                 "; Yuksek-CPU uyari esigi (%%)\n"
                 "esik=85\n"
@@ -1289,7 +1289,7 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE hPrev, LPSTR cmd, int show) {
     char path[MAX_PATH];
     if (GetEnvironmentVariable("USERPROFILE", path, MAX_PATH)) {
         snprintf(g_deskPath, sizeof(g_deskPath), "%.240s\\Desktop", path);
-        strncat(path, "\\Desktop\\guc_log.csv", MAX_PATH - strlen(path) - 1);
+        strncat(path, "\\Desktop\\wattch_log.csv", MAX_PATH - strlen(path) - 1);
         loadHistory(path);
         int yeni = (GetFileAttributes(path) == INVALID_FILE_ATTRIBUTES);
         g_log = fopen(path, "a");
@@ -1300,11 +1300,11 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE hPrev, LPSTR cmd, int show) {
     wc.lpfnWndProc   = WndProc;
     wc.hInstance     = hInst;
     wc.hCursor       = LoadCursor(NULL, IDC_ARROW);
-    wc.lpszClassName = "GucIzleyiciWnd";
+    wc.lpszClassName = "WattchWnd";
     wc.hIcon         = LoadIcon(hInst, MAKEINTRESOURCE(1));
     RegisterClass(&wc);
 
-    HWND hwnd = CreateWindow(wc.lpszClassName, "Guc Izleyici - CPU/Guc Grafigi",
+    HWND hwnd = CreateWindow(wc.lpszClassName, "Wattch - CPU/Guc Grafigi",
         WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT, 1180, 836,
         NULL, NULL, hInst, NULL);
     ShowWindow(hwnd, show);

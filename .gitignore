@@ -5,9 +5,9 @@
 *.obj
 
 # Uygulama log/ayar/ciktilari (kullaniciya ozel)
-guc_log.csv
-guc_config.ini
-guc_goruntu_*.bmp
+wattch_log.csv
+wattch_config.ini
+wattch_goruntu_*.bmp
 
 # Editor / IDE
 .vscode/

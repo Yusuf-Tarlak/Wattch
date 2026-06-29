@@ -8,10 +8,10 @@ $root = $PSScriptRoot
 $build = Join-Path $root "build"
 New-Item -ItemType Directory -Force -Path $build | Out-Null
 
-$src = Join-Path $root "src\guc_izleyici.c"
-$rc  = Join-Path $root "src\guc_izleyici.rc"
+$src = Join-Path $root "src\wattch.c"
+$rc  = Join-Path $root "src\wattch.rc"
 $res = Join-Path $build "res.o"
-$out = Join-Path $build "GucIzleyici.exe"
+$out = Join-Path $build "Wattch.exe"
 
 Write-Host "[1/2] Kaynak derleniyor (windres)..." -ForegroundColor Cyan
 windres $rc -o $res
