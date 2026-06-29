@@ -1,4 +1,3 @@
-/* Ayarlar dialogu icin kaynak/kontrol kimlikleri (hem .rc hem .c kullanir). */
 #ifndef GUC_RESOURCE_H
 #define GUC_RESOURCE_H
 

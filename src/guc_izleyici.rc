@@ -1,10 +1,8 @@
 #include <windows.h>
 #include "resource.h"
 
-/* Uygulama ikonu (gorev cubugu / .exe simgesi) */
 1 ICON "app.ico"
 
-/* Ayarlar dialogu (etiket metinleri calisma aninda dile gore atanir) */
 IDD_SETTINGS DIALOGEX 0, 0, 214, 186
 STYLE DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU
 CAPTION "Ayarlar"
@@ -30,7 +28,6 @@ BEGIN
     PUSHBUTTON      "Cancel", IDCANCEL, 152, 162,  50, 14
 END
 
-/* Surum bilgisi (.exe ozelliklerinde gorunur) */
 VS_VERSION_INFO VERSIONINFO
  FILEVERSION     1,8,1,0
  PRODUCTVERSION  1,8,1,0

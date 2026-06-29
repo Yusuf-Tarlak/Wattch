@@ -1,35 +1,11 @@
-/*
- * Guc Izleyici (Power/Activity Monitor) - v2
- * ------------------------------------------
- * Bilgisayarin zaman icindeki "guc/aktivite" yukunu gosteren native Win32 uygulamasi.
- *
- * Ozellikler:
- *  - Her saniye CPU kullanimi, bellek ve pil durumu olculur.
- *  - GERCEK GUC (watt): dizustuyse pil surucusunden anlik tuketim okunur
- *    (IOCTL_BATTERY_QUERY_STATUS). Okunamiyorsa CPU yukune dayali tahmin gosterilir.
- *  - ENERJI SAYACI: gun-basi ve toplam tuketim (kWh) + tahmini maliyet (TL).
- *  - EN COK YORAN PROCESS: o an CPU'yu en cok kullanan programin adi + yuzdesi.
- *  - Canli CPU cizgi grafigi (son ~2 dakika).
- *  - Dakika ortalamasi cubuk grafigi (son 60 dakika); en yuksek dakika kirmizi.
- *  - GUNLUK ISI HARITASI: son 7 gun x 24 saat; renk koyulugu = ortalama yuk.
- *  - SISTEM TEPSISI: pencere kapatilinca arka planda calismaya devam eder; tepsi
- *    ikonu anlik CPU yukune gore renk/yukseklik degistirir (canli mini ikon).
- *  - Tum saniyelik veri masaustundeki guc_log.csv'ye yazilir VE acilista bu dosyadan
- *    gecmis (grafikler + isi haritasi + enerji) geri yuklenir.
- *
- * Derleme:
- *   windres src/guc_izleyici.rc -o build/res.o
- *   gcc src/guc_izleyici.c build/res.o -o build/GucIzleyici.exe -O2 -Wall -mwindows -lgdi32 -lsetupapi
- */
-
 #ifndef _WIN32_WINNT
-#define _WIN32_WINNT 0x0600   /* Vista+ : GetIfTable2 vb. icin */
+#define _WIN32_WINNT 0x0600
 #endif
 #ifndef WINVER
 #define WINVER 0x0600
 #endif
 
-#include <winsock2.h>         /* iphlpapi'den once gelmeli */
+#include <winsock2.h>
 #include <ws2ipdef.h>
 #include <windows.h>
 #include <windowsx.h>
@@ -46,23 +22,21 @@
 #include <time.h>
 #include "resource.h"
 
-#define SEC_HISTORY   120   /* canli grafik: son 120 saniye */
-#define MIN_HISTORY    60   /* dakika grafigi: son 60 dakika */
-#define HEAT_DAYS       7   /* isi haritasi: son 7 gun       */
+#define SEC_HISTORY   120
+#define MIN_HISTORY    60
+#define HEAT_DAYS       7
 #define MAX_PROC     4096
 #define ID_TIMER        1
-#define ALERT_HYSTER  15.0   /* episodu kapatma histerezisi (%)   */
-#define APP_MAX       256    /* uygulama siralamasi tablo boyutu  */
+#define ALERT_HYSTER  15.0
+#define APP_MAX       256
 
-/* Ayarlar - guc_config.ini'den yuklenir (asagida varsayilanlar). */
 static double g_cfgThreshold  = 85.0;
 static int    g_cfgSustain    = 8;
 static int    g_cfgIdleMs     = 60000;
 static double g_cfgPrice      = 2.5;
 static int    g_cfgIntervalMs = 1000;
-static int    g_lang          = 0;     /* 0 = Turkce, 1 = English */
+static int    g_lang          = 0;
 
-/* ---- Dil tablosu (TR, EN) ---- */
 enum {
     S_CPUMEM, S_WATT, S_WATT_REAL, S_WATT_EST, S_GPU, S_TOPPROC, S_ENERGY,
     S_STATS, S_STATS_NOAVG, S_DUR_HM, S_DUR_M, S_ALERT_NONE, S_ALERT_PREFIX,
@@ -75,76 +49,74 @@ enum {
     S_SET_CURRENCY, S_SET_THEME, S_THEME_DARK, S_THEME_LIGHT, S_COUNT
 };
 static const char *STR[S_COUNT][2] = {
-    /* S_CPUMEM     */ { "CPU: %%%.0f     Bellek: %%%.0f (%.1f/%.0f GB)",
+     { "CPU: %%%.0f     Bellek: %%%.0f (%.1f/%.0f GB)",
                          "CPU: %.0f%%     RAM: %.0f%% (%.1f/%.0f GB)" },
-    /* S_WATT       */ { "Anlik guc: %.1f W  (%s)%s", "Power draw: %.1f W  (%s)%s" },
-    /* S_WATT_REAL  */ { "gercek olcum", "measured" },
-    /* S_WATT_EST   */ { "tahmini", "estimated" },
-    /* S_GPU        */ { "      GPU: %%%.0f  %.0f C  %.0f W", "      GPU: %.0f%%  %.0f C  %.0f W" },
-    /* S_TOPPROC    */ { "En cok yoran: %s  (%%%.0f)", "Top process: %s  (%.0f%%)" },
-    /* S_ENERGY     */ { "Bugun: %.2f kWh (~%.2f %s)    Toplam: %.2f kWh",
+     { "Anlik guc: %.1f W  (%s)%s", "Power draw: %.1f W  (%s)%s" },
+     { "gercek olcum", "measured" },
+     { "tahmini", "estimated" },
+     { "      GPU: %%%.0f  %.0f C  %.0f W", "      GPU: %.0f%%  %.0f C  %.0f W" },
+     { "En cok yoran: %s  (%%%.0f)", "Top process: %s  (%.0f%%)" },
+     { "Bugun: %.2f kWh (~%.2f %s)    Toplam: %.2f kWh",
                          "Today: %.2f kWh (~%.2f %s)    Total: %.2f kWh" },
-    /* S_STATS      */ { "Bugun ort: %%%.0f   En yogun: %02d:00 (%%%.0f)   Aktif: %s / Bosta: %s (oturum)",
+     { "Bugun ort: %%%.0f   En yogun: %02d:00 (%%%.0f)   Aktif: %s / Bosta: %s (oturum)",
                          "Today avg: %.0f%%   Busiest: %02d:00 (%.0f%%)   Active: %s / Idle: %s (session)" },
-    /* S_STATS_NOAVG*/ { "Aktif: %s / Bosta: %s (oturum)", "Active: %s / Idle: %s (session)" },
-    /* S_DUR_HM     */ { "%dsa %ddk", "%dh %dm" },
-    /* S_DUR_M      */ { "%ddk", "%dm" },
-    /* S_ALERT_NONE */ { "Uyari yok  (esik %%%.0f, %d sn surekli)",
+     { "Aktif: %s / Bosta: %s (oturum)", "Active: %s / Idle: %s (session)" },
+     { "%dsa %ddk", "%dh %dm" },
+     { "%ddk", "%dm" },
+     { "Uyari yok  (esik %%%.0f, %d sn surekli)",
                          "No alerts  (threshold %.0f%%, %d s sustained)" },
-    /* S_ALERT_PREFIX*/{ "Uyarilar: ", "Alerts: " },
-    /* S_ALERT_ITEM */ { "%s(%%%.0f)  ", "%s(%.0f%%)  " },
-    /* S_NETDISK    */ { "Ag  in: %s  out: %s  (bugun %s/%s)      Disk  oku: %s  yaz: %s  bos: %.0f GB",
+    { "Uyarilar: ", "Alerts: " },
+     { "%s(%%%.0f)  ", "%s(%.0f%%)  " },
+     { "Ag  in: %s  out: %s  (bugun %s/%s)      Disk  oku: %s  yaz: %s  bos: %.0f GB",
                          "Net  in: %s  out: %s  (today %s/%s)      Disk  read: %s  write: %s  free: %.0f GB" },
-    /* S_APPS_TITLE */ { "En cok yoran uygulamalar (oturum):", "Top apps by CPU (session):" },
-    /* S_APPS_NONE  */ { "(henuz veri yok)", "(no data yet)" },
-    /* S_APP_ROW    */ { "%d.  %-22.22s  %6.1f dk", "%d.  %-22.22s  %6.1f min" },
-    /* S_LIVE       */ { "Canli CPU kullanimi (son 2 dakika)", "Live CPU usage (last 2 minutes)" },
-    /* S_MIN        */ { "Dakika ortalamasi (son 60 dakika) - en yuksek dakika kirmizi",
+     { "En cok yoran uygulamalar (oturum):", "Top apps by CPU (session):" },
+     { "(henuz veri yok)", "(no data yet)" },
+     { "%d.  %-22.22s  %6.1f dk", "%d.  %-22.22s  %6.1f min" },
+     { "Canli CPU kullanimi (son 2 dakika)", "Live CPU usage (last 2 minutes)" },
+     { "Dakika ortalamasi (son 60 dakika) - en yuksek dakika kirmizi",
                          "Per-minute average (last 60 min) - peak minute in red" },
-    /* S_PEAK       */ { "ZIRVE %s  (%%%.0f)", "PEAK %s  (%.0f%%)" },
-    /* S_HEAT       */ { "Gunluk isi haritasi (son 7 gun x 24 saat) - koyu=dusuk, kirmizi=yuksek",
+     { "ZIRVE %s  (%%%.0f)", "PEAK %s  (%.0f%%)" },
+     { "Gunluk isi haritasi (son 7 gun x 24 saat) - koyu=dusuk, kirmizi=yuksek",
                          "Daily heatmap (7 days x 24h) - dark=low, red=high" },
-    /* S_HEAT_NONE  */ { "(henuz veri yok)", "(no data yet)" },
-    /* S_FOOTER     */ { "Pencereyi kapatinca tepsiye kuculuyor. Tepsi sag tik: Goruntuyu Kaydet / Ayarlar / Log / Cikis.",
+     { "(henuz veri yok)", "(no data yet)" },
+     { "Pencereyi kapatinca tepsiye kuculuyor. Tepsi sag tik: Goruntuyu Kaydet / Ayarlar / Log / Cikis.",
                          "Closing minimizes to tray. Tray right-click: Save Image / Settings / Log / Exit." },
-    /* S_PWR_AC     */ { "Sarjda (AC)", "Charging (AC)" },
-    /* S_PWR_DC     */ { "Pilde (DC)", "On battery (DC)" },
-    /* S_PWR_UNK    */ { "Bilinmiyor", "Unknown" },
-    /* S_PWR_BAT    */ { "Guc: %s  |  Pil: %%%d", "Power: %s  |  Battery: %d%%" },
-    /* S_PWR_NOBAT  */ { "Guc: %s  |  Pil: yok/masaustu", "Power: %s  |  Battery: none/desktop" },
-    /* S_M_SHOW     */ { "Goster", "Show" },
-    /* S_M_SNAP     */ { "Goruntuyu Kaydet (BMP)", "Save Image (BMP)" },
-    /* S_M_CONFIG   */ { "Ayarlar...", "Settings..." },
-    /* S_M_LOGDIR   */ { "Log Klasorunu Ac", "Open Log Folder" },
-    /* S_M_LANG     */ { "Dil: English", "Language: Turkce" },
-    /* S_M_EXIT     */ { "Cikis", "Exit" },
-    /* S_NOTIF_HI_T */ { "Guc Izleyici - Yuksek CPU", "Power Monitor - High CPU" },
-    /* S_NOTIF_HI_B */ { "CPU %d sn boyunca %%%.0f uzerinde.", "CPU above the limit for %d s (now %.0f%%)." },
-    /* S_NOTIF_SNAP */ { "Goruntu masaustune kaydedildi.", "Image saved to Desktop." },
-    /* S_NOTIF_TITLE*/ { "Guc Izleyici", "Power Monitor" },
-    /* S_SET_TITLE  */ { "Ayarlar", "Settings" },
-    /* S_SET_THRESH */ { "Uyari esigi (%):", "Alert threshold (%):" },
-    /* S_SET_SUSTAIN*/ { "Esik suresi (sn):", "Sustain time (s):" },
-    /* S_SET_IDLE   */ { "Bosta esigi (ms):", "Idle threshold (ms):" },
-    /* S_SET_PRICE  */ { "Birim fiyat (TL/kWh):", "Unit price (TL/kWh):" },
-    /* S_SET_INTERVAL*/{ "Olcum araligi (ms):", "Sample interval (ms):" },
-    /* S_SET_LANG   */ { "Dil:", "Language:" },
-    /* S_BTN_OK     */ { "Tamam", "OK" },
-    /* S_BTN_CANCEL */ { "Iptal", "Cancel" },
-    /* S_SET_CURRENCY*/{ "Para birimi:", "Currency:" },
-    /* S_SET_THEME  */ { "Tema:", "Theme:" },
-    /* S_THEME_DARK */ { "Koyu", "Dark" },
-    /* S_THEME_LIGHT*/ { "Acik", "Light" },
+     { "Sarjda (AC)", "Charging (AC)" },
+     { "Pilde (DC)", "On battery (DC)" },
+     { "Bilinmiyor", "Unknown" },
+     { "Guc: %s  |  Pil: %%%d", "Power: %s  |  Battery: %d%%" },
+     { "Guc: %s  |  Pil: yok/masaustu", "Power: %s  |  Battery: none/desktop" },
+     { "Goster", "Show" },
+     { "Goruntuyu Kaydet (BMP)", "Save Image (BMP)" },
+     { "Ayarlar...", "Settings..." },
+     { "Log Klasorunu Ac", "Open Log Folder" },
+     { "Dil: English", "Language: Turkce" },
+     { "Cikis", "Exit" },
+     { "Guc Izleyici - Yuksek CPU", "Power Monitor - High CPU" },
+     { "CPU %d sn boyunca %%%.0f uzerinde.", "CPU above the limit for %d s (now %.0f%%)." },
+     { "Goruntu masaustune kaydedildi.", "Image saved to Desktop." },
+     { "Guc Izleyici", "Power Monitor" },
+     { "Ayarlar", "Settings" },
+     { "Uyari esigi (%):", "Alert threshold (%):" },
+     { "Esik suresi (sn):", "Sustain time (s):" },
+     { "Bosta esigi (ms):", "Idle threshold (ms):" },
+     { "Birim fiyat (TL/kWh):", "Unit price (TL/kWh):" },
+    { "Olcum araligi (ms):", "Sample interval (ms):" },
+     { "Dil:", "Language:" },
+     { "Tamam", "OK" },
+     { "Iptal", "Cancel" },
+    { "Para birimi:", "Currency:" },
+     { "Tema:", "Theme:" },
+     { "Koyu", "Dark" },
+     { "Acik", "Light" },
 };
 #define L(id) (STR[id][g_lang])
 
-/* ---- Para birimi ---- */
 static const char *CURRENCIES[] = { "TL", "USD", "EUR", "GBP" };
 #define CUR_COUNT 4
 static char g_cfgCurrency[8] = "TL";
 
-/* ---- Tema ---- */
-static int g_cfgTheme = 0;   /* 0 = koyu, 1 = acik */
+static int g_cfgTheme = 0;
 
 typedef struct {
     COLORREF bg, title, tPwr, tWatt, tTop, tEnergy, tStats, alertOn, alertOff,
@@ -172,7 +144,6 @@ static const Palette PAL_LIGHT = {
 };
 static const Palette *P = &PAL_DARK;
 
-/* Tepsi (tray) mesaj/komut kimlikleri */
 #define WM_TRAYICON    (WM_APP + 1)
 #define ID_TRAY_SHOW   1001
 #define ID_TRAY_EXIT   1002
@@ -181,91 +152,75 @@ static const Palette *P = &PAL_DARK;
 #define ID_TRAY_SNAP   1005
 #define ID_TRAY_LANG   1006
 
-/* ---- Saniyelik (canli) gecmis: dairesel tampon ---- */
 static double  g_sec[SEC_HISTORY];
 static int     g_secCount = 0, g_secHead = 0;
 
-/* ---- Dakikalik gecmis ---- */
 static double  g_min[MIN_HISTORY];
 static time_t  g_minTime[MIN_HISTORY];
 static int     g_minCount = 0, g_minHead = 0;
 
-/* ---- Mevcut dakika birikimi ---- */
 static double  g_curMinSum = 0.0;
 static int     g_curMinN   = 0;
 static int     g_curMinIdx = -1;
 
-/* ---- Gunluk isi haritasi (kronolojik liste; en eski -> en yeni) ---- */
 typedef struct { int dayKey; time_t dayTime; double sum[24]; int cnt[24]; } HeatDay;
 static HeatDay g_heat[HEAT_DAYS];
 static int     g_heatN = 0;
 
-/* ---- Enerji sayaci ---- */
 static double  g_energyTodayWh = 0.0;
 static double  g_energyTotalWh = 0.0;
 static int     g_energyDay = -1;
 
-/* ---- Uyari / aktiflik ---- */
 typedef struct { time_t when; double peak; } Alert;
 static Alert   g_alerts[5];
-static int     g_alertN = 0;             /* kayitli uyari (en yeni sonda) */
+static int     g_alertN = 0;
 static int     g_overSecs = 0, g_alerting = 0;
 static double  g_episodePeak = 0.0;
-static double  g_activeSecs = 0.0, g_idleSecs = 0.0;   /* bu oturum */
+static double  g_activeSecs = 0.0, g_idleSecs = 0.0;
 
-/* ---- Uygulama bazli CPU siralamasi (oturum/gun) ---- */
 typedef struct { char name[64]; double cpuSec; } AppAccum;
 static AppAccum g_apps[APP_MAX];
 static int      g_appsN = 0;
 
-/* ---- Ag trafigi ---- */
 static ULONGLONG g_prevNetIn = 0, g_prevNetOut = 0;
 static int       g_haveNet = 0;
-static double    g_netDown = 0, g_netUp = 0;           /* bayt/sn (anlik) */
-static double    g_netDownToday = 0, g_netUpToday = 0; /* bayt (bugun)    */
+static double    g_netDown = 0, g_netUp = 0;
+static double    g_netDownToday = 0, g_netUpToday = 0;
 
-/* ---- Bellek (GB) ---- */
 static double    g_memUsedGB = 0, g_memTotalGB = 0;
 
-/* ---- Disk I/O (PhysicalDrive0) ---- */
 static ULONGLONG g_prevDiskR = 0, g_prevDiskW = 0;
 static int       g_haveDisk = 0;
-static double    g_diskR = 0, g_diskW = 0;             /* bayt/sn (anlik) */
-static double    g_diskFreeGB = 0;                     /* sistem diskinde bos alan */
+static double    g_diskR = 0, g_diskW = 0;
+static double    g_diskFreeGB = 0;
 
-/* ---- GPU (nvidia-smi, arka plan thread) ---- */
 static CRITICAL_SECTION g_gpuLock;
 static double  g_gpuUtil = 0, g_gpuTemp = 0, g_gpuPower = 0;
 static int     g_gpuOk = 0;
 static volatile int g_gpuRun = 0;
 static HANDLE  g_gpuThread = NULL;
 
-/* ---- Yollar (tepsi menusu icin) ---- */
 static char g_iniPath[MAX_PATH]  = "";
 static char g_deskPath[MAX_PATH] = "";
 static HINSTANCE g_hInst = NULL;
-static RECT g_btnSettings = { 0, 0, 0, 0 };   /* penceredeki "Ayarlar" dugmesi alani */
+static RECT g_btnSettings = { 0, 0, 0, 0 };
 
-/* ---- Anlik durum ---- */
 static double  g_cpuNow = 0.0, g_memNow = 0.0;
 static double  g_wattNow = 0.0;
-static int     g_wattReal = 0;                 /* 1 = gercek olcum, 0 = tahmini */
+static int     g_wattReal = 0;
 static char    g_powLine[160] = "Pil durumu okunuyor...";
 static char    g_topProc[MAX_PATH] = "-";
 static double  g_topProcPct = 0.0;
 
-/* ---- CPU olcumu icin onceki degerler ---- */
 static ULONGLONG g_prevIdle = 0, g_prevKernel = 0, g_prevUser = 0;
 static int       g_havePrev = 0;
 
-/* ---- process olcumu icin onceki anlik degerler ---- */
 typedef struct { DWORD pid; ULONGLONG t; } ProcTime;
 static ProcTime  g_prevProc[MAX_PROC];
 static int       g_prevProcN = 0;
 static ULONGLONG g_lastTick = 0;
 static int       g_ncpu = 1;
 
-/* ---- Tepsi durumu ---- */
 static NOTIFYICONDATA g_nid;
 static HICON          g_trayIcon = NULL;
 static int            g_inTray   = 0;
@@ -277,13 +232,10 @@ static ULONGLONG ft2ull(FILETIME ft) {
     return u.QuadPart;
 }
 
-/* Yerel takvime gore benzersiz gun anahtari. */
 static int dayKeyOf(time_t t) {
     struct tm *tm = localtime(&t);
     return tm->tm_year * 366 + tm->tm_yday;
 }
-
-/* ---------------- Olcum fonksiyonlari ---------------- */
 
 static double sampleCpu(void) {
     FILETIME idle, kernel, user;
@@ -311,7 +263,6 @@ static double sampleMem(void) {
     return (double)ms.dwMemoryLoad;
 }
 
-/* Tum (loopback haric, acik) arayuzlerin toplam ag trafigini olc. */
 static void sampleNet(double elapsed) {
     PMIB_IF_TABLE2 t = NULL;
     if (GetIfTable2(&t) != NO_ERROR || !t) return;
@@ -336,7 +287,6 @@ static void sampleNet(double elapsed) {
     g_prevNetIn = in; g_prevNetOut = out; g_haveNet = 1;
 }
 
-/* Fiziksel diskin (PhysicalDrive0) anlik okuma/yazma hizini olc. */
 static void sampleDisk(double elapsed) {
     HANDLE h = CreateFile("\\\\.\\PhysicalDrive0", 0,
                           FILE_SHARE_READ | FILE_SHARE_WRITE, NULL,
@@ -361,21 +311,18 @@ static void sampleDisk(double elapsed) {
         g_diskFreeGB = (double)freeAvail.QuadPart / 1073741824.0;
 }
 
-/* Bayt/sn -> insan-okur ("1.2 MB/s"). */
 static void fmtRate(double bps, char *out, int n) {
     if (bps >= 1048576.0)   snprintf(out, n, "%.1f MB/s", bps / 1048576.0);
     else if (bps >= 1024.0) snprintf(out, n, "%.0f KB/s", bps / 1024.0);
     else                    snprintf(out, n, "%.0f B/s", bps);
 }
 
-/* Bayt -> insan-okur ("1.2 GB"). */
 static void fmtBytes(double b, char *out, int n) {
     if (b >= 1073741824.0)  snprintf(out, n, "%.2f GB", b / 1073741824.0);
     else if (b >= 1048576.0) snprintf(out, n, "%.1f MB", b / 1048576.0);
     else                     snprintf(out, n, "%.0f KB", b / 1024.0);
 }
 
-/* Bir komutu gizli pencerede calistir, stdout'u out'a al. Basari: 1. */
 static int runCapture(const char *cmd, char *out, int n) {
     SECURITY_ATTRIBUTES sa; memset(&sa, 0, sizeof(sa));
     sa.nLength = sizeof(sa); sa.bInheritHandle = TRUE;
@@ -407,7 +354,6 @@ static int runCapture(const char *cmd, char *out, int n) {
     return total > 0;
 }
 
-/* GPU bilgisini periyodik (~3 sn) olcen arka plan thread'i. */
 static DWORD WINAPI gpuThread(LPVOID p) {
     (void)p;
     const char *cmd = "nvidia-smi --query-gpu=utilization.gpu,temperature.gpu,power.draw"
@@ -422,7 +368,7 @@ static DWORD WINAPI gpuThread(LPVOID p) {
         EnterCriticalSection(&g_gpuLock);
         g_gpuOk = ok; g_gpuUtil = u; g_gpuTemp = t; g_gpuPower = w;
         LeaveCriticalSection(&g_gpuLock);
-        for (int i = 0; i < 30 && g_gpuRun; i++) Sleep(100);  /* ~3 sn, durmaya duyarli */
+        for (int i = 0; i < 30 && g_gpuRun; i++) Sleep(100);
     }
     return 0;
 }
@@ -438,11 +384,9 @@ static void samplePower(void) {
         snprintf(g_powLine, sizeof(g_powLine), L(S_PWR_BAT), kaynak, ps.BatteryLifePercent);
 }
 
-/* Pil cihaz arayuzu GUID'i (MinGW sembolu saglamadigi icin elle tanimli). */
 static const GUID kBatteryGuid =
     { 0x72631e54, 0x78a4, 0x11d0, { 0xbc, 0xf7, 0x00, 0xaa, 0x00, 0xb7, 0xb3, 0x2a } };
 
-/* Pil surucusunden anlik gercek tuketimi (Watt) oku. Yoksa -1 doner. */
 static double getBatteryWatts(void) {
     HDEVINFO hdev = SetupDiGetClassDevs(&kBatteryGuid, 0, 0,
                                         DIGCF_PRESENT | DIGCF_DEVICEINTERFACE);
@@ -472,7 +416,7 @@ static double getBatteryWatts(void) {
                                         &bs, sizeof(bs), &bytes, NULL)) {
                         if ((ULONG)bs.Rate != BATTERY_UNKNOWN_RATE && bs.Rate != 0) {
                             long r = bs.Rate; if (r < 0) r = -r;
-                            result = (double)r / 1000.0;   /* mW -> W */
+                            result = (double)r / 1000.0;
                         }
                     }
                 }
@@ -486,9 +430,8 @@ static double getBatteryWatts(void) {
     return result;
 }
 
-/* Gercek olcum yoksa CPU yukune dayali kaba tahmin (Watt). */
 static double estimateWatts(double cpu) {
-    const double base = 12.0, cpuMax = 35.0;   /* tipik dizustu: bos ~12W, tam yuk ~47W */
+    const double base = 12.0, cpuMax = 35.0;
     return base + cpu / 100.0 * cpuMax;
 }
 
@@ -498,7 +441,6 @@ static ULONGLONG procBusy(HANDLE h) {
     return ft2ull(k) + ft2ull(u);
 }
 
-/* Bir uygulamanin biriken CPU suresine (cpu-cekirdek-sn) ekle. */
 static void addAppTime(const char *name, double secs) {
     if (secs <= 0) return;
     for (int i = 0; i < g_appsN; i++)
@@ -510,7 +452,6 @@ static void addAppTime(const char *name, double secs) {
     }
 }
 
-/* En cok CPU biriktiren ilk k uygulamayi out[] icine doldur, sayisini dondur. */
 static int topApps(AppAccum *out, int k) {
     static char used[APP_MAX];
     memset(used, 0, sizeof(used));
@@ -525,7 +466,6 @@ static int topApps(AppAccum *out, int k) {
     return got;
 }
 
-/* O an CPU'yu en cok kullanan process'i bul. */
 static void sampleTopProcess(double elapsedSec) {
     if (elapsedSec <= 0) return;
     HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
@@ -552,7 +492,7 @@ static void sampleTopProcess(double elapsedSec) {
                 if (g_prevProc[j].pid == pe.th32ProcessID) { prev = g_prevProc[j].t; found = 1; break; }
 
             if (found && t >= prev) {
-                addAppTime(pe.szExeFile, (double)(t - prev) / 1e7);  /* cpu-cekirdek-sn */
+                addAppTime(pe.szExeFile, (double)(t - prev) / 1e7);
                 double pct = (double)(t - prev) / (elapsedSec * 1e7 * g_ncpu) * 100.0;
                 if (pct > bestPct) {
                     bestPct = pct;
@@ -571,8 +511,6 @@ static void sampleTopProcess(double elapsedSec) {
     g_topProcPct = bestPct;
 }
 
-/* ---------------- Tampon islemleri ---------------- */
-
 static void pushMinute(double avg, time_t when) {
     int idx = g_minHead % MIN_HISTORY;
     g_min[idx] = avg; g_minTime[idx] = when;
@@ -585,7 +523,6 @@ static void pushSecond(double v) {
     if (g_secCount < SEC_HISTORY) g_secCount++;
 }
 
-/* Isi haritasina (gun x saat) bir olcum ekle. Veri kronolojik gelir. */
 static void addHeat(time_t when, double cpu) {
     struct tm *tm = localtime(&when);
     int key = tm->tm_year * 366 + tm->tm_yday;
@@ -596,7 +533,7 @@ static void addHeat(time_t when, double cpu) {
         if (g_heat[i].dayKey == key) { slot = i; break; }
 
     if (slot < 0) {
-        if (g_heatN == HEAT_DAYS) {                 /* en eski gunu dusur, kaydir */
+        if (g_heatN == HEAT_DAYS) {
             memmove(&g_heat[0], &g_heat[1], sizeof(HeatDay) * (HEAT_DAYS - 1));
             g_heatN = HEAT_DAYS - 1;
         }
@@ -609,7 +546,6 @@ static void addHeat(time_t when, double cpu) {
     g_heat[slot].cnt[hour] += 1;
 }
 
-/* Tek bir (cpu, zaman) verisini grafiklere isle (canli + tarihce ortak). */
 static void feed(double cpu, time_t when) {
     pushSecond(cpu);
     int minIdx = (int)(when / 60);
@@ -621,7 +557,6 @@ static void feed(double cpu, time_t when) {
     g_curMinSum += cpu; g_curMinN++;
 }
 
-/* Acilista CSV'den gecmisi geri yukle (grafikler + isi haritasi + enerji). */
 static void loadHistory(const char *path) {
     FILE *f = fopen(path, "r");
     if (!f) return;
@@ -632,29 +567,27 @@ static void loadHistory(const char *path) {
         int Y, Mo, D, h, m, s; double cpu, mem, watt;
         int n = sscanf(line, "%d-%d-%d %d:%d:%d,%lf,%lf,%lf",
                        &Y, &Mo, &D, &h, &m, &s, &cpu, &mem, &watt);
-        if (n < 7) continue;                         /* baslik/bozuk satir */
+        if (n < 7) continue;
         struct tm tm; memset(&tm, 0, sizeof(tm));
         tm.tm_year = Y - 1900; tm.tm_mon = Mo - 1; tm.tm_mday = D;
         tm.tm_hour = h; tm.tm_min = m; tm.tm_sec = s; tm.tm_isdst = -1;
         time_t when = mktime(&tm);
         if (when == (time_t)-1) continue;
 
-        if (n < 9) watt = estimateWatts(cpu);        /* eski 3 kolonlu kayit */
+        if (n < 9) watt = estimateWatts(cpu);
 
         feed(cpu, when);
         addHeat(when, cpu);
 
         double dt = (prev && when > prev && (when - prev) <= 5) ? (double)(when - prev) : 1.0;
         prev = when;
-        double e = watt * dt / 3600.0;               /* Wh */
+        double e = watt * dt / 3600.0;
         g_energyTotalWh += e;
         if (dayKeyOf(when) == todayKey) g_energyTodayWh += e;
     }
     fclose(f);
     g_energyDay = todayKey;
 }
-
-/* ---------------- Uyari & aktiflik yardimcilari ---------------- */
 
 static int idleMs(void) {
     LASTINPUTINFO li; li.cbSize = sizeof(li);
@@ -676,7 +609,6 @@ static void fmtDur(double secs, char *out, int n) {
     else       snprintf(out, n, L(S_DUR_M), m);
 }
 
-/* Bugunun isi-haritasi satirindan ortalama ve en yogun saati hesapla. */
 static void todayStats(double *avg, int *busyHour, double *busyVal) {
     *avg = -1; *busyHour = -1; *busyVal = -1;
     int key = dayKeyOf(time(NULL));
@@ -695,9 +627,7 @@ static void todayStats(double *avg, int *busyHour, double *busyVal) {
     }
 }
 
-/* ---------------- Her saniye ---------------- */
-
-static void updateTray(void);   /* ileri bildirim */
+static void updateTray(void);
 
 static void onTick(void) {
     ULONGLONG nowTick = GetTickCount64();
@@ -719,10 +649,9 @@ static void onTick(void) {
     feed(g_cpuNow, now);
     addHeat(now, g_cpuNow);
 
-    /* enerji + aktiflik birikimi */
     int dk = dayKeyOf(now);
     if (g_energyDay == -1) g_energyDay = dk;
-    if (dk != g_energyDay) {                 /* gun degisti -> gunluk sayaclari sifirla */
+    if (dk != g_energyDay) {
         g_energyTodayWh = 0; g_activeSecs = 0; g_idleSecs = 0; g_appsN = 0;
         g_netDownToday = 0; g_netUpToday = 0; g_energyDay = dk;
     }
@@ -733,7 +662,6 @@ static void onTick(void) {
         if (idleMs() < g_cfgIdleMs) g_activeSecs += elapsed; else g_idleSecs += elapsed;
     }
 
-    /* yuksek-CPU uyarisi (esik ustunde g_cfgSustain sn surekli kalinca) */
     if (g_cpuNow >= g_cfgThreshold) {
         g_overSecs++;
         if (g_cpuNow > g_episodePeak) g_episodePeak = g_cpuNow;
@@ -758,9 +686,6 @@ static void onTick(void) {
     }
 }
 
-/* ---------------- Tepsi (tray) ---------------- */
-
-/* Anlik CPU yukune gore kucuk, renkli/yuksekligi degisen 16x16 tepsi ikonu cizer. */
 static HICON makeTrayIcon(double cpu) {
     const int sz = 16;
     HDC sdc = GetDC(NULL);
@@ -784,7 +709,7 @@ static HICON makeTrayIcon(double cpu) {
     HDC mdc = CreateCompatibleDC(sdc);
     HGDIOBJ om = SelectObject(mdc, mask);
     RECT mr = { 0, 0, sz, sz };
-    FillRect(mdc, &mr, (HBRUSH)GetStockObject(BLACK_BRUSH));  /* opak */
+    FillRect(mdc, &mr, (HBRUSH)GetStockObject(BLACK_BRUSH));
     SelectObject(mdc, om);
 
     ICONINFO ii; memset(&ii, 0, sizeof(ii));
@@ -823,7 +748,6 @@ static void trayBalloon(const char *title, const char *msg, DWORD flag) {
     Shell_NotifyIcon(NIM_MODIFY, &g_nid);
 }
 
-/* Pencerenin anlik goruntusunu masaustune BMP olarak kaydet (saf GDI). */
 static void saveSnapshot(HWND hwnd) {
     RECT rc; GetClientRect(hwnd, &rc);
     int w = rc.right, h = rc.bottom;
@@ -863,8 +787,6 @@ static void saveSnapshot(HWND hwnd) {
     DeleteObject(bmp); DeleteDC(mdc); ReleaseDC(hwnd, dc);
     if (path[0]) trayBalloon(L(S_NOTIF_TITLE), L(S_NOTIF_SNAP), NIIF_INFO);
 }
-
-/* ---------------- Cizim ---------------- */
 
 static HFONT g_fontBig, g_fontSml;
 
@@ -940,9 +862,8 @@ static void drawMinutes(HDC hdc, RECT r) {
     }
 }
 
-/* Yuk degerini (0..100) mavi -> turuncu -> kirmizi isi rengine cevir. */
 static COLORREF heatColor(double v) {
-    if (v < 0) return RGB(35, 42, 54);     /* veri yok */
+    if (v < 0) return RGB(35, 42, 54);
     double t = v / 100.0; if (t > 1) t = 1;
     int r, g, b;
     if (t < 0.5) { double k = t / 0.5;
@@ -978,7 +899,7 @@ static void drawHeatmap(HDC hdc, RECT r) {
             FillRect(hdc, &cell, br); DeleteObject(br);
         }
     }
-    /* saat etiketleri */
+
     int marks[] = { 0, 6, 12, 18, 23 };
     for (int i = 0; i < 5; i++) {
         char lbl[8]; snprintf(lbl, sizeof(lbl), "%02d", marks[i]);
@@ -1026,7 +947,6 @@ static void paint(HWND hwnd) {
              g_cfgCurrency, g_energyTotalWh / 1000.0);
     drawText(mem, 16, 106, g_fontSml, P->tEnergy, buf);
 
-    /* gunluk istatistik + oturum aktifligi */
     {
         double avg, bv; int bh;
         todayStats(&avg, &bh, &bv);
@@ -1040,7 +960,6 @@ static void paint(HWND hwnd) {
         drawText(mem, 16, 126, g_fontSml, P->tStats, buf);
     }
 
-    /* uyari satiri */
     {
         char al[256];
         if (g_alertN == 0) {
@@ -1056,7 +975,6 @@ static void paint(HWND hwnd) {
                  g_alertN ? P->alertOn : P->alertOff, al);
     }
 
-    /* sag ust: en cok yoran uygulamalar (oturum) */
     {
         int lbx = 640;
         drawText(mem, lbx, 46, g_fontSml, P->lbTitle, L(S_APPS_TITLE));
@@ -1071,7 +989,6 @@ static void paint(HWND hwnd) {
         }
     }
 
-    /* ag + disk trafigi satiri */
     {
         char rd[16], ru[16], dr[16], dw[16], td[16], tu[16];
         fmtRate(g_netDown, rd, sizeof(rd)); fmtRate(g_netUp, ru, sizeof(ru));
@@ -1097,7 +1014,6 @@ static void paint(HWND hwnd) {
 
     drawText(mem, marginL, rc.bottom - 24, g_fontSml, P->footer, L(S_FOOTER));
 
-    /* sag ust: tiklanabilir Ayarlar dugmesi (F2) */
     {
         RECT b = { rc.right - 152, 10, rc.right - 16, 32 };
         g_btnSettings = b;
@@ -1117,7 +1033,6 @@ static void paint(HWND hwnd) {
     EndPaint(hwnd, &ps);
 }
 
-/* Ayarlar dialogu: alanlari doldur, OK'te uygula + ini'ye yaz. */
 static INT_PTR CALLBACK settingsProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     (void)lp;
     switch (msg) {
@@ -1211,7 +1126,6 @@ static INT_PTR CALLBACK settingsProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     return FALSE;
 }
 
-/* Ayarlar dialogunu ac; acilamazsa ini'yi editorde ac (yedek). */
 static void openSettings(HWND hwnd) {
     INT_PTR r = DialogBox(g_hInst, MAKEINTRESOURCE(IDD_SETTINGS), hwnd, settingsProc);
     if (r == -1) ShellExecute(hwnd, "open", g_iniPath, NULL, NULL, SW_SHOWNORMAL);
@@ -1229,7 +1143,6 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         sampleCpu();
         g_lastTick = GetTickCount64();
 
-        /* tepsi ikonu */
         memset(&g_nid, 0, sizeof(g_nid));
         g_nid.cbSize = sizeof(g_nid);
         g_nid.hWnd = hwnd;
@@ -1295,7 +1208,7 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         }
         return 0;
 
-    case WM_CLOSE:                       /* kapatma -> tepsiye kucul */
+    case WM_CLOSE:
         ShowWindow(hwnd, SW_HIDE);
         g_inTray = 1;
         return 0;
@@ -1314,7 +1227,6 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     return DefWindowProc(hwnd, msg, wp, lp);
 }
 
-/* Ayarlari guc_config.ini'den yukle; dosya yoksa aciklamali varsayilani olustur. */
 static void loadConfig(void) {
     char *ini = g_iniPath;
     GetModuleFileName(NULL, ini, MAX_PATH);
@@ -1377,7 +1289,7 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE hPrev, LPSTR cmd, int show) {
     if (GetEnvironmentVariable("USERPROFILE", path, MAX_PATH)) {
         snprintf(g_deskPath, sizeof(g_deskPath), "%.240s\\Desktop", path);
         strncat(path, "\\Desktop\\guc_log.csv", MAX_PATH - strlen(path) - 1);
-        loadHistory(path);                       /* once gecmisi yukle */
+        loadHistory(path);
         int yeni = (GetFileAttributes(path) == INVALID_FILE_ATTRIBUTES);
         g_log = fopen(path, "a");
         if (g_log && yeni) fprintf(g_log, "zaman,cpu_yuzde,bellek_yuzde,guc_watt\n");
