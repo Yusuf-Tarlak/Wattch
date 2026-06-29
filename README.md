@@ -11,6 +11,11 @@
 
 ![Güç İzleyici ekran görüntüsü](docs/screenshot.png)
 
+> Arayüz **Türkçe ve İngilizce** — tepsi menüsünden anında değiştirilebilir.
+> *The UI is available in Turkish and English (switchable from the tray menu).*
+>
+> ![English UI](docs/screenshot_en.png)
+
 ---
 
 ## ✨ Özellikler
@@ -35,6 +40,8 @@
 - **Ayarlanabilir** — `guc_config.ini` ile eşik, ölçüm aralığı, boşta süresi ve TL/kWh
   fiyatı değiştirilebilir (dosya yoksa açıklamalı varsayılan oluşturulur).
 - **Tepsi menüsü** — ekran görüntüsünü BMP kaydet, ayarları düzenle, log klasörünü aç.
+- **Çok dilli (TR/EN)** — arayüz Türkçe veya İngilizce; tepsi menüsünden anında değiştirilir
+  ve seçim `guc_config.ini`'ye yazılır.
 - **Gerçek güç (Watt) ölçümü** — dizüstüde pil sürücüsünden anlık tüketim okunur
   (`IOCTL_BATTERY_QUERY_STATUS`). Okunamıyorsa CPU yüküne dayalı tahmin gösterilir.
 - **En çok yoran uygulama** — o an CPU'yu en çok kullanan process'in adı ve yüzdesi.
@@ -107,6 +114,7 @@ sure_sn=8        ; eşik üstünde kaç sn sürekli kalınca uyarı
 bosta_ms=60000   ; bu kadar ms girdisizlik = boşta
 tl_kwh=2.5       ; elektrik birim fiyatı (TL/kWh)
 aralik_ms=1000   ; ölçüm aralığı (ms)
+dil=tr           ; arayüz dili: tr veya en
 ```
 
 Tepsi ikonuna sağ tıklayıp **Ayarları Düzenle** ile açabilirsiniz (değişiklik için uygulamayı yeniden başlatın).
@@ -163,7 +171,8 @@ kapandığında o dakikanın ortalaması hesaplanıp dakika tamponuna eklenir.
 - [x] Ayar dosyası (`guc_config.ini`)
 - [x] Ekran görüntüsü kaydetme (tepsi menüsü)
 - [x] GPU yükü / sıcaklık / güç (NVIDIA)
-- [ ] Açık/koyu tema ve İngilizce/Türkçe dil seçeneği
+- [x] İngilizce/Türkçe dil seçeneği
+- [ ] Açık/koyu tema
 - [ ] AMD/Intel GPU desteği
 
 ## 📝 Lisans

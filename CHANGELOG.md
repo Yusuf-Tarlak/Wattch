@@ -3,6 +3,12 @@
 Bu projedeki tüm önemli değişiklikler bu dosyada belgelenir.
 Format [Keep a Changelog](https://keepachangelog.com/) temel alınmıştır.
 
+## [1.6.0] - 2026-06-29
+
+### Eklenenler
+- **Çok dilli arayüz (Türkçe / İngilizce)** — tüm metinler dil tablosuna taşındı;
+  tepsi menüsünden anında değiştirilebilir ve seçim `guc_config.ini`'ye (`dil=tr|en`) yazılır.
+
 ## [1.5.0] - 2026-06-29
 
 ### Eklenenler
