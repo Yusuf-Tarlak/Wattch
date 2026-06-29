@@ -3,6 +3,14 @@
 Bu projedeki tüm önemli değişiklikler bu dosyada belgelenir.
 Format [Keep a Changelog](https://keepachangelog.com/) temel alınmıştır.
 
+## [1.8.0] - 2026-06-29
+
+### Eklenenler
+- **Para birimi seçimi** — enerji maliyeti TL / USD / EUR / GBP olarak gösterilebilir
+  (Ayarlar > Para birimi; `birim` anahtarı).
+- **Koyu / Açık tema** — tüm arayüz tek bir renk paletinden (`Palette`) çizilir; Ayarlar'dan
+  anında değiştirilir (`tema` anahtarı).
+
 ## [1.7.1] - 2026-06-29
 
 ### Değişti

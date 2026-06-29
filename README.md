@@ -26,7 +26,8 @@
 - **Günlük ısı haritası** — son 7 gün × 24 saat; renk koyuluğu o saatteki ortalama yükü
   gösterir (mavi = düşük, kırmızı = yüksek). "Bilgisayarı en çok ne zaman zorluyorum?"
   sorusunu tek bakışta yanıtlar.
-- **Enerji sayacı** — gün-başı ve toplam tüketim (kWh) ile tahmini maliyet (TL).
+- **Enerji sayacı** — gün-başı ve toplam tüketim (kWh) ile tahmini maliyet; para birimi
+  seçilebilir (**TL / USD / EUR / GBP**).
 - **Yüksek-CPU alarmı** — CPU eşiği (varsayılan %85) belirli süre aşılınca Windows tepsi
   bildirimi gönderir ve son aşım kayıtlarını (saat + zirve) ekranda listeler.
 - **Günlük istatistik & aktiflik** — bugünün ortalama yükü, en yoğun saati ve oturum
@@ -37,10 +38,13 @@
 - **Disk I/O** — fiziksel diskin anlık okuma/yazma hızı (`IOCTL_DISK_PERFORMANCE`).
 - **GPU izleme** — NVIDIA GPU kullanımı, sıcaklığı ve gücü (`nvidia-smi`, arka plan
   iş parçacığında; GPU yoksa otomatik gizlenir).
-- **Ayarlar penceresi** — eşik, eşik süresi, boşta süresi, TL/kWh fiyatı, ölçüm aralığı
-  ve dil için uygulama içi diyalog. Pencerenin sağ üstündeki **Ayarlar...** düğmesi, **F2**
-  kısayolu veya tepsi menüsünden açılır; **Tamam** ile anında uygulanır ve `guc_config.ini`'ye
-  yazılır (yeniden başlatma gerekmez). Dosya yoksa açıklamalı varsayılan oluşturulur.
+- **Koyu / Açık tema** — Ayarlar'dan anında değiştirilir (tüm arayüz tek bir renk
+  paletinden çizilir).
+- **Ayarlar penceresi** — eşik, eşik süresi, boşta süresi, birim fiyat, para birimi, ölçüm
+  aralığı, dil ve tema için uygulama içi diyalog. Pencerenin sağ üstündeki **Ayarlar...**
+  düğmesi, **F2** kısayolu veya tepsi menüsünden açılır; **Tamam** ile anında uygulanır ve
+  `guc_config.ini`'ye yazılır (yeniden başlatma gerekmez). Dosya yoksa açıklamalı varsayılan
+  oluşturulur.
 - **Tepsi menüsü** — ekran görüntüsünü BMP kaydet, ayarlar penceresini aç, log klasörünü aç.
 - **Çok dilli (TR/EN)** — arayüz Türkçe veya İngilizce; tepsi menüsünden anında değiştirilir
   ve seçim `guc_config.ini`'ye yazılır.
@@ -114,10 +118,16 @@ Bu dosyayı Excel/LibreOffice ile açıp geçmiş analizini kendiniz de yapabili
 esik=85          ; yüksek-CPU uyarı eşiği (%)
 sure_sn=8        ; eşik üstünde kaç sn sürekli kalınca uyarı
 bosta_ms=60000   ; bu kadar ms girdisizlik = boşta
-tl_kwh=2.5       ; elektrik birim fiyatı (TL/kWh)
+tl_kwh=2.5       ; elektrik birim fiyatı (seçili para biriminde / kWh)
 aralik_ms=1000   ; ölçüm aralığı (ms)
 dil=tr           ; arayüz dili: tr veya en
+birim=TL         ; para birimi: TL, USD, EUR, GBP
+tema=koyu        ; tema: koyu veya acik
 ```
+
+Açık tema:
+
+![Açık tema](docs/screenshot_light.png)
 
 Bu dosyayı elle düzenleyebilir ya da tepsi ikonuna sağ tıklayıp **Ayarlar...** penceresinden değiştirebilirsiniz (değişiklikler anında uygulanır).
 
@@ -175,7 +185,8 @@ kapandığında o dakikanın ortalaması hesaplanıp dakika tamponuna eklenir.
 - [x] Ekran görüntüsü kaydetme (tepsi menüsü)
 - [x] GPU yükü / sıcaklık / güç (NVIDIA)
 - [x] İngilizce/Türkçe dil seçeneği
-- [ ] Açık/koyu tema
+- [x] Açık/koyu tema
+- [x] Para birimi seçimi (TL/USD/EUR/GBP)
 - [ ] AMD/Intel GPU desteği
 
 ## 📝 Lisans

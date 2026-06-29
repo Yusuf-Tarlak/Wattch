@@ -5,7 +5,7 @@
 1 ICON "app.ico"
 
 /* Ayarlar dialogu (etiket metinleri calisma aninda dile gore atanir) */
-IDD_SETTINGS DIALOGEX 0, 0, 214, 150
+IDD_SETTINGS DIALOGEX 0, 0, 214, 186
 STYLE DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU
 CAPTION "Ayarlar"
 FONT 9, "Segoe UI"
@@ -18,18 +18,22 @@ BEGIN
     EDITTEXT             IDC_E_IDLE,    140,  44,  60, 12, ES_AUTOHSCROLL | ES_NUMBER
     LTEXT           "", IDC_L_PRICE,     10,  64, 120, 10
     EDITTEXT             IDC_E_PRICE,   140,  62,  60, 12, ES_AUTOHSCROLL
-    LTEXT           "", IDC_L_INTERVAL,  10,  82, 120, 10
-    EDITTEXT             IDC_E_INTERVAL,140,  80,  60, 12, ES_AUTOHSCROLL | ES_NUMBER
-    LTEXT           "", IDC_L_LANG,      10, 100, 120, 10
-    COMBOBOX             IDC_C_LANG,    140,  98,  60, 60, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
-    DEFPUSHBUTTON   "OK", IDOK,          96, 126,  50, 14
-    PUSHBUTTON      "Cancel", IDCANCEL, 152, 126,  50, 14
+    LTEXT           "", IDC_L_CUR,       10,  82, 120, 10
+    COMBOBOX             IDC_C_CUR,     140,  80,  60, 80, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    LTEXT           "", IDC_L_INTERVAL,  10, 100, 120, 10
+    EDITTEXT             IDC_E_INTERVAL,140,  98,  60, 12, ES_AUTOHSCROLL | ES_NUMBER
+    LTEXT           "", IDC_L_LANG,      10, 118, 120, 10
+    COMBOBOX             IDC_C_LANG,    140, 116,  60, 60, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    LTEXT           "", IDC_L_THEME,     10, 136, 120, 10
+    COMBOBOX             IDC_C_THEME,   140, 134,  60, 60, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    DEFPUSHBUTTON   "OK", IDOK,          96, 162,  50, 14
+    PUSHBUTTON      "Cancel", IDCANCEL, 152, 162,  50, 14
 END
 
 /* Surum bilgisi (.exe ozelliklerinde gorunur) */
 VS_VERSION_INFO VERSIONINFO
- FILEVERSION     1,7,1,0
- PRODUCTVERSION  1,7,1,0
+ FILEVERSION     1,8,0,0
+ PRODUCTVERSION  1,8,0,0
  FILEOS          VOS__WINDOWS32
  FILETYPE        VFT_APP
 BEGIN
@@ -39,11 +43,11 @@ BEGIN
         BEGIN
             VALUE "CompanyName",      "Yusuf Tarlak"
             VALUE "FileDescription",  "Guc Izleyici - CPU & guc aktivite monitoru"
-            VALUE "FileVersion",      "1.7.1.0"
+            VALUE "FileVersion",      "1.8.0.0"
             VALUE "InternalName",     "GucIzleyici"
             VALUE "OriginalFilename", "GucIzleyici.exe"
             VALUE "ProductName",      "Guc Izleyici"
-            VALUE "ProductVersion",   "1.7.1.0"
+            VALUE "ProductVersion",   "1.8.0.0"
         END
     END
     BLOCK "VarFileInfo"

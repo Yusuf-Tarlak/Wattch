@@ -71,7 +71,8 @@ enum {
     S_PWR_BAT, S_PWR_NOBAT, S_M_SHOW, S_M_SNAP, S_M_CONFIG, S_M_LOGDIR, S_M_LANG,
     S_M_EXIT, S_NOTIF_HI_T, S_NOTIF_HI_B, S_NOTIF_SNAP, S_NOTIF_TITLE,
     S_SET_TITLE, S_SET_THRESH, S_SET_SUSTAIN, S_SET_IDLE, S_SET_PRICE,
-    S_SET_INTERVAL, S_SET_LANG, S_BTN_OK, S_BTN_CANCEL, S_COUNT
+    S_SET_INTERVAL, S_SET_LANG, S_BTN_OK, S_BTN_CANCEL,
+    S_SET_CURRENCY, S_SET_THEME, S_THEME_DARK, S_THEME_LIGHT, S_COUNT
 };
 static const char *STR[S_COUNT][2] = {
     /* S_CPUMEM     */ { "CPU: %%%.0f     Bellek: %%%.0f", "CPU: %.0f%%     RAM: %.0f%%" },
@@ -80,8 +81,8 @@ static const char *STR[S_COUNT][2] = {
     /* S_WATT_EST   */ { "tahmini", "estimated" },
     /* S_GPU        */ { "      GPU: %%%.0f  %.0f C  %.0f W", "      GPU: %.0f%%  %.0f C  %.0f W" },
     /* S_TOPPROC    */ { "En cok yoran: %s  (%%%.0f)", "Top process: %s  (%.0f%%)" },
-    /* S_ENERGY     */ { "Bugun: %.2f kWh (~%.2f TL)    Toplam: %.2f kWh",
-                         "Today: %.2f kWh (~%.2f TL)    Total: %.2f kWh" },
+    /* S_ENERGY     */ { "Bugun: %.2f kWh (~%.2f %s)    Toplam: %.2f kWh",
+                         "Today: %.2f kWh (~%.2f %s)    Total: %.2f kWh" },
     /* S_STATS      */ { "Bugun ort: %%%.0f   En yogun: %02d:00 (%%%.0f)   Aktif: %s / Bosta: %s (oturum)",
                          "Today avg: %.0f%%   Busiest: %02d:00 (%.0f%%)   Active: %s / Idle: %s (session)" },
     /* S_STATS_NOAVG*/ { "Aktif: %s / Bosta: %s (oturum)", "Active: %s / Idle: %s (session)" },
@@ -129,8 +130,46 @@ static const char *STR[S_COUNT][2] = {
     /* S_SET_LANG   */ { "Dil:", "Language:" },
     /* S_BTN_OK     */ { "Tamam", "OK" },
     /* S_BTN_CANCEL */ { "Iptal", "Cancel" },
+    /* S_SET_CURRENCY*/{ "Para birimi:", "Currency:" },
+    /* S_SET_THEME  */ { "Tema:", "Theme:" },
+    /* S_THEME_DARK */ { "Koyu", "Dark" },
+    /* S_THEME_LIGHT*/ { "Acik", "Light" },
 };
 #define L(id) (STR[id][g_lang])
+
+/* ---- Para birimi ---- */
+static const char *CURRENCIES[] = { "TL", "USD", "EUR", "GBP" };
+#define CUR_COUNT 4
+static char g_cfgCurrency[8] = "TL";
+
+/* ---- Tema ---- */
+static int g_cfgTheme = 0;   /* 0 = koyu, 1 = acik */
+
+typedef struct {
+    COLORREF bg, title, tPwr, tWatt, tTop, tEnergy, tStats, alertOn, alertOff,
+             tNet, lbTitle, lbRow, panelLabel, footer, grid, frame, axis,
+             liveLine, barNormal, barHigh, barPeak, peakLabel, heatEmpty,
+             weekday, btnBg, btnBorder, btnText;
+} Palette;
+static const Palette PAL_DARK = {
+    RGB(22,28,38),  RGB(230,235,245), RGB(150,200,160), RGB(240,210,120),
+    RGB(210,180,230), RGB(120,210,200), RGB(180,205,225), RGB(240,120,120),
+    RGB(120,130,145), RGB(160,200,210), RGB(170,195,215), RGB(205,200,220),
+    RGB(120,190,230), RGB(110,120,135), RGB(45,55,70),   RGB(80,95,115),
+    RGB(140,150,165), RGB(80,200,255), RGB(70,130,200),  RGB(230,150,60),
+    RGB(240,70,70),   RGB(240,120,120), RGB(35,42,54),   RGB(150,160,175),
+    RGB(45,55,70),    RGB(90,105,125),  RGB(205,215,230)
+};
+static const Palette PAL_LIGHT = {
+    RGB(245,247,250), RGB(20,28,40),   RGB(40,130,70),   RGB(170,120,20),
+    RGB(130,80,160),  RGB(20,140,130), RGB(60,90,120),   RGB(200,40,40),
+    RGB(130,135,145), RGB(40,120,140), RGB(50,90,130),   RGB(90,75,120),
+    RGB(40,110,170),  RGB(130,135,145),RGB(215,222,230), RGB(170,180,195),
+    RGB(110,120,135), RGB(20,140,200), RGB(80,140,210),  RGB(210,140,40),
+    RGB(210,50,50),   RGB(200,60,60),  RGB(225,230,236), RGB(90,100,115),
+    RGB(225,230,238), RGB(170,180,195),RGB(40,60,90)
+};
+static const Palette *P = &PAL_DARK;
 
 /* Tepsi (tray) mesaj/komut kimlikleri */
 #define WM_TRAYICON    (WM_APP + 1)
@@ -825,8 +864,8 @@ static void drawText(HDC hdc, int x, int y, HFONT f, COLORREF c, const char *s) 
 }
 
 static void drawGrid(HDC hdc, RECT r) {
-    HPEN grid = CreatePen(PS_SOLID, 1, RGB(45, 55, 70));
-    HPEN frame = CreatePen(PS_SOLID, 1, RGB(80, 95, 115));
+    HPEN grid = CreatePen(PS_SOLID, 1, P->grid);
+    HPEN frame = CreatePen(PS_SOLID, 1, P->frame);
     HGDIOBJ old = SelectObject(hdc, frame);
     SelectObject(hdc, GetStockObject(NULL_BRUSH));
     Rectangle(hdc, r.left, r.top, r.right, r.bottom);
@@ -836,7 +875,7 @@ static void drawGrid(HDC hdc, RECT r) {
         int y = r.bottom - (int)((double)p / 100.0 * h);
         MoveToEx(hdc, r.left + 1, y, NULL); LineTo(hdc, r.right - 1, y);
         char lbl[8]; snprintf(lbl, sizeof(lbl), "%d%%", p);
-        drawText(hdc, r.right + 4, y - 8, g_fontSml, RGB(140, 150, 165), lbl);
+        drawText(hdc, r.right + 4, y - 8, g_fontSml, P->axis, lbl);
     }
     SelectObject(hdc, old); DeleteObject(grid); DeleteObject(frame);
 }
@@ -845,7 +884,7 @@ static void drawLive(HDC hdc, RECT r) {
     drawGrid(hdc, r);
     if (g_secCount < 2) return;
     int w = r.right - r.left, h = r.bottom - r.top;
-    HPEN pen = CreatePen(PS_SOLID, 2, RGB(80, 200, 255));
+    HPEN pen = CreatePen(PS_SOLID, 2, P->liveLine);
     HGDIOBJ old = SelectObject(hdc, pen);
     int start = (g_secHead - g_secCount + SEC_HISTORY) % SEC_HISTORY;
     for (int n = 0; n < g_secCount; n++) {
@@ -873,8 +912,8 @@ static void drawMinutes(HDC hdc, RECT r) {
         int idx = (start + n) % MIN_HISTORY;
         int bh = (int)(g_min[idx] / 100.0 * h);
         int x = r.left + (int)(n * slot), y = r.bottom - bh;
-        COLORREF col = (n == peakN) ? RGB(240, 70, 70) :
-                       (g_min[idx] >= 80) ? RGB(230, 150, 60) : RGB(70, 130, 200);
+        COLORREF col = (n == peakN) ? P->barPeak :
+                       (g_min[idx] >= 80) ? P->barHigh : P->barNormal;
         HBRUSH br = CreateSolidBrush(col);
         RECT bar = { x, y, x + barW, r.bottom - 1 };
         FillRect(hdc, &bar, br); DeleteObject(br);
@@ -885,7 +924,7 @@ static void drawMinutes(HDC hdc, RECT r) {
         if (g_minTime[idx]) strftime(tbuf, sizeof(tbuf), "%H:%M", localtime(&g_minTime[idx]));
         char lbl[64];
         snprintf(lbl, sizeof(lbl), L(S_PEAK), tbuf, peakV);
-        drawText(hdc, r.left + 6, r.top + 4, g_fontSml, RGB(240, 120, 120), lbl);
+        drawText(hdc, r.left + 6, r.top + 4, g_fontSml, P->peakLabel, lbl);
     }
 }
 
@@ -907,7 +946,7 @@ static void drawHeatmap(HDC hdc, RECT r) {
     static const char *wdEN[7] = { "Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat" };
     const char **wd = g_lang ? wdEN : wdTR;
     if (g_heatN < 1) {
-        drawText(hdc, r.left, r.top, g_fontSml, RGB(140, 150, 165), L(S_HEAT_NONE));
+        drawText(hdc, r.left, r.top, g_fontSml, P->axis, L(S_HEAT_NONE));
         return;
     }
     int rows = g_heatN, cols = 24;
@@ -917,12 +956,12 @@ static void drawHeatmap(HDC hdc, RECT r) {
     for (int d = 0; d < rows; d++) {
         struct tm *tm = localtime(&g_heat[d].dayTime);
         drawText(hdc, r.left - 34, r.top + (int)(d * ch) + (int)(ch / 2) - 8,
-                 g_fontSml, RGB(150, 160, 175), wd[tm->tm_wday % 7]);
+                 g_fontSml, P->weekday, wd[tm->tm_wday % 7]);
         for (int h = 0; h < cols; h++) {
             double avg = g_heat[d].cnt[h] ? g_heat[d].sum[h] / g_heat[d].cnt[h] : -1;
             int x = r.left + (int)(h * cw), y = r.top + (int)(d * ch);
             int x2 = r.left + (int)((h + 1) * cw) - 1, y2 = r.top + (int)((d + 1) * ch) - 1;
-            HBRUSH br = CreateSolidBrush(heatColor(avg));
+            HBRUSH br = CreateSolidBrush(avg < 0 ? P->heatEmpty : heatColor(avg));
             RECT cell = { x, y, x2, y2 };
             FillRect(hdc, &cell, br); DeleteObject(br);
         }
@@ -932,7 +971,7 @@ static void drawHeatmap(HDC hdc, RECT r) {
     for (int i = 0; i < 5; i++) {
         char lbl[8]; snprintf(lbl, sizeof(lbl), "%02d", marks[i]);
         drawText(hdc, r.left + (int)(marks[i] * cw), r.bottom + 4,
-                 g_fontSml, RGB(140, 150, 165), lbl);
+                 g_fontSml, P->axis, lbl);
     }
 }
 
@@ -944,14 +983,16 @@ static void paint(HWND hwnd) {
     HBITMAP bmp = CreateCompatibleBitmap(hdc, rc.right, rc.bottom);
     HGDIOBJ oldBmp = SelectObject(mem, bmp);
 
-    HBRUSH bg = CreateSolidBrush(RGB(22, 28, 38));
+    P = g_cfgTheme ? &PAL_LIGHT : &PAL_DARK;
+
+    HBRUSH bg = CreateSolidBrush(P->bg);
     FillRect(mem, &rc, bg); DeleteObject(bg);
 
     char buf[MAX_PATH + 64];
     snprintf(buf, sizeof(buf), L(S_CPUMEM), g_cpuNow, g_memNow);
-    drawText(mem, 16, 8, g_fontBig, RGB(230, 235, 245), buf);
+    drawText(mem, 16, 8, g_fontBig, P->title, buf);
 
-    drawText(mem, 16, 46, g_fontSml, RGB(150, 200, 160), g_powLine);
+    drawText(mem, 16, 46, g_fontSml, P->tPwr, g_powLine);
 
     {
         double gu, gt, gw; int gok;
@@ -962,16 +1003,16 @@ static void paint(HWND hwnd) {
         if (gok) snprintf(gpu, sizeof(gpu), L(S_GPU), gu, gt, gw);
         snprintf(buf, sizeof(buf), L(S_WATT),
                  g_wattNow, g_wattReal ? L(S_WATT_REAL) : L(S_WATT_EST), gpu);
-        drawText(mem, 16, 66, g_fontSml, RGB(240, 210, 120), buf);
+        drawText(mem, 16, 66, g_fontSml, P->tWatt, buf);
     }
 
     snprintf(buf, sizeof(buf), L(S_TOPPROC), g_topProc, g_topProcPct);
-    drawText(mem, 16, 86, g_fontSml, RGB(210, 180, 230), buf);
+    drawText(mem, 16, 86, g_fontSml, P->tTop, buf);
 
     snprintf(buf, sizeof(buf), L(S_ENERGY),
              g_energyTodayWh / 1000.0, g_energyTodayWh / 1000.0 * g_cfgPrice,
-             g_energyTotalWh / 1000.0);
-    drawText(mem, 16, 106, g_fontSml, RGB(120, 210, 200), buf);
+             g_cfgCurrency, g_energyTotalWh / 1000.0);
+    drawText(mem, 16, 106, g_fontSml, P->tEnergy, buf);
 
     /* gunluk istatistik + oturum aktifligi */
     {
@@ -984,7 +1025,7 @@ static void paint(HWND hwnd) {
             snprintf(buf, sizeof(buf), L(S_STATS), avg, bh, bv, a1, a2);
         else
             snprintf(buf, sizeof(buf), L(S_STATS_NOAVG), a1, a2);
-        drawText(mem, 16, 126, g_fontSml, RGB(180, 205, 225), buf);
+        drawText(mem, 16, 126, g_fontSml, P->tStats, buf);
     }
 
     /* uyari satiri */
@@ -1000,21 +1041,21 @@ static void paint(HWND hwnd) {
             }
         }
         drawText(mem, 16, 146, g_fontSml,
-                 g_alertN ? RGB(240, 120, 120) : RGB(120, 130, 145), al);
+                 g_alertN ? P->alertOn : P->alertOff, al);
     }
 
     /* sag ust: en cok yoran uygulamalar (oturum) */
     {
         int lbx = 640;
-        drawText(mem, lbx, 46, g_fontSml, RGB(170, 195, 215), L(S_APPS_TITLE));
+        drawText(mem, lbx, 46, g_fontSml, P->lbTitle, L(S_APPS_TITLE));
         AppAccum top[5];
         int tn = topApps(top, 5);
         if (tn == 0)
-            drawText(mem, lbx, 66, g_fontSml, RGB(120, 130, 145), L(S_APPS_NONE));
+            drawText(mem, lbx, 66, g_fontSml, P->alertOff, L(S_APPS_NONE));
         for (int i = 0; i < tn; i++) {
             char row[96];
             snprintf(row, sizeof(row), L(S_APP_ROW), i + 1, top[i].name, top[i].cpuSec / 60.0);
-            drawText(mem, lbx, 66 + i * 20, g_fontSml, RGB(205, 200, 220), row);
+            drawText(mem, lbx, 66 + i * 20, g_fontSml, P->lbRow, row);
         }
     }
 
@@ -1025,38 +1066,38 @@ static void paint(HWND hwnd) {
         fmtRate(g_diskR, dr, sizeof(dr));   fmtRate(g_diskW, dw, sizeof(dw));
         fmtBytes(g_netDownToday, td, sizeof(td)); fmtBytes(g_netUpToday, tu, sizeof(tu));
         snprintf(buf, sizeof(buf), L(S_NETDISK), rd, ru, td, tu, dr, dw);
-        drawText(mem, 16, 166, g_fontSml, RGB(160, 200, 210), buf);
+        drawText(mem, 16, 166, g_fontSml, P->tNet, buf);
     }
 
     int marginL = 16, marginR = 50;
 
     RECT live = { marginL, 200, rc.right - marginR, 316 };
-    drawText(mem, live.left, live.top - 18, g_fontSml, RGB(120, 190, 230), L(S_LIVE));
+    drawText(mem, live.left, live.top - 18, g_fontSml, P->panelLabel, L(S_LIVE));
     drawLive(mem, live);
 
     RECT mins = { marginL, 354, rc.right - marginR, 486 };
-    drawText(mem, mins.left, mins.top - 18, g_fontSml, RGB(120, 190, 230), L(S_MIN));
+    drawText(mem, mins.left, mins.top - 18, g_fontSml, P->panelLabel, L(S_MIN));
     drawMinutes(mem, mins);
 
     RECT heat = { marginL + 36, 528, rc.right - 16, 674 };
-    drawText(mem, marginL, heat.top - 20, g_fontSml, RGB(120, 190, 230), L(S_HEAT));
+    drawText(mem, marginL, heat.top - 20, g_fontSml, P->panelLabel, L(S_HEAT));
     drawHeatmap(mem, heat);
 
-    drawText(mem, marginL, rc.bottom - 24, g_fontSml, RGB(110, 120, 135), L(S_FOOTER));
+    drawText(mem, marginL, rc.bottom - 24, g_fontSml, P->footer, L(S_FOOTER));
 
     /* sag ust: tiklanabilir Ayarlar dugmesi (F2) */
     {
         RECT b = { rc.right - 152, 10, rc.right - 16, 32 };
         g_btnSettings = b;
-        HBRUSH bb = CreateSolidBrush(RGB(45, 55, 70));
+        HBRUSH bb = CreateSolidBrush(P->btnBg);
         FillRect(mem, &b, bb); DeleteObject(bb);
-        HPEN pen = CreatePen(PS_SOLID, 1, RGB(90, 105, 125));
+        HPEN pen = CreatePen(PS_SOLID, 1, P->btnBorder);
         HGDIOBJ op = SelectObject(mem, pen);
         SelectObject(mem, GetStockObject(NULL_BRUSH));
         Rectangle(mem, b.left, b.top, b.right, b.bottom);
         SelectObject(mem, op); DeleteObject(pen);
         char bt[48]; snprintf(bt, sizeof(bt), "%s  (F2)", L(S_M_CONFIG));
-        drawText(mem, b.left + 8, b.top + 3, g_fontSml, RGB(205, 215, 230), bt);
+        drawText(mem, b.left + 8, b.top + 3, g_fontSml, P->btnText, bt);
     }
 
     BitBlt(hdc, 0, 0, rc.right, rc.bottom, mem, 0, 0, SRCCOPY);
@@ -1076,6 +1117,8 @@ static INT_PTR CALLBACK settingsProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         SetDlgItemText(h, IDC_L_PRICE,    L(S_SET_PRICE));
         SetDlgItemText(h, IDC_L_INTERVAL, L(S_SET_INTERVAL));
         SetDlgItemText(h, IDC_L_LANG,     L(S_SET_LANG));
+        SetDlgItemText(h, IDC_L_CUR,      L(S_SET_CURRENCY));
+        SetDlgItemText(h, IDC_L_THEME,    L(S_SET_THEME));
         SetDlgItemText(h, IDOK,           L(S_BTN_OK));
         SetDlgItemText(h, IDCANCEL,       L(S_BTN_CANCEL));
 
@@ -1090,6 +1133,19 @@ static INT_PTR CALLBACK settingsProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         SendMessage(cb, CB_ADDSTRING, 0, (LPARAM)"Turkce");
         SendMessage(cb, CB_ADDSTRING, 0, (LPARAM)"English");
         SendMessage(cb, CB_SETCURSEL, g_lang, 0);
+
+        HWND cc = GetDlgItem(h, IDC_C_CUR);
+        int csel = 0;
+        for (int i = 0; i < CUR_COUNT; i++) {
+            SendMessage(cc, CB_ADDSTRING, 0, (LPARAM)CURRENCIES[i]);
+            if (strcmp(CURRENCIES[i], g_cfgCurrency) == 0) csel = i;
+        }
+        SendMessage(cc, CB_SETCURSEL, csel, 0);
+
+        HWND ct = GetDlgItem(h, IDC_C_THEME);
+        SendMessage(ct, CB_ADDSTRING, 0, (LPARAM)L(S_THEME_DARK));
+        SendMessage(ct, CB_ADDSTRING, 0, (LPARAM)L(S_THEME_LIGHT));
+        SendMessage(ct, CB_SETCURSEL, g_cfgTheme, 0);
         return TRUE;
     }
     case WM_COMMAND:
@@ -1107,6 +1163,11 @@ static INT_PTR CALLBACK settingsProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             double pr = atof(pb); if (pr >= 0) g_cfgPrice = pr;
             int sel = (int)SendMessage(GetDlgItem(h, IDC_C_LANG), CB_GETCURSEL, 0, 0);
             if (sel >= 0) g_lang = sel;
+            int cs = (int)SendMessage(GetDlgItem(h, IDC_C_CUR), CB_GETCURSEL, 0, 0);
+            if (cs >= 0 && cs < CUR_COUNT)
+                snprintf(g_cfgCurrency, sizeof(g_cfgCurrency), "%s", CURRENCIES[cs]);
+            int ts = (int)SendMessage(GetDlgItem(h, IDC_C_THEME), CB_GETCURSEL, 0, 0);
+            if (ts >= 0) g_cfgTheme = ts;
 
             char s[32];
             snprintf(s, sizeof(s), "%d", (int)g_cfgThreshold);
@@ -1120,6 +1181,8 @@ static INT_PTR CALLBACK settingsProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             snprintf(s, sizeof(s), "%.2f", g_cfgPrice);
             WritePrivateProfileString("ayarlar", "tl_kwh", s, g_iniPath);
             WritePrivateProfileString("ayarlar", "dil", g_lang ? "en" : "tr", g_iniPath);
+            WritePrivateProfileString("ayarlar", "birim", g_cfgCurrency, g_iniPath);
+            WritePrivateProfileString("ayarlar", "tema", g_cfgTheme ? "acik" : "koyu", g_iniPath);
 
             HWND parent = GetParent(h);
             KillTimer(parent, ID_TIMER);
@@ -1264,7 +1327,11 @@ static void loadConfig(void) {
                 "; Olcum araligi (ms)\n"
                 "aralik_ms=1000\n"
                 "; Arayuz dili: tr veya en\n"
-                "dil=tr\n");
+                "dil=tr\n"
+                "; Para birimi: TL, USD, EUR, GBP\n"
+                "birim=TL\n"
+                "; Tema: koyu veya acik\n"
+                "tema=koyu\n");
             fclose(f);
         }
     }
@@ -1278,6 +1345,10 @@ static void loadConfig(void) {
     char lbuf[8];
     GetPrivateProfileString("ayarlar", "dil", "tr", lbuf, sizeof(lbuf), ini);
     g_lang = (_stricmp(lbuf, "en") == 0) ? 1 : 0;
+    GetPrivateProfileString("ayarlar", "birim", "TL", g_cfgCurrency, sizeof(g_cfgCurrency), ini);
+    char tbuf[8];
+    GetPrivateProfileString("ayarlar", "tema", "koyu", tbuf, sizeof(tbuf), ini);
+    g_cfgTheme = (_stricmp(tbuf, "acik") == 0) ? 1 : 0;
 
     if (g_cfgIntervalMs < 200)  g_cfgIntervalMs = 200;
     if (g_cfgSustain < 1)       g_cfgSustain = 1;
