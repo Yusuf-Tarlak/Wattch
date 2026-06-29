@@ -115,6 +115,13 @@ static ULONGLONG g_prevDiskR = 0, g_prevDiskW = 0;
 static int       g_haveDisk = 0;
 static double    g_diskR = 0, g_diskW = 0;             /* bayt/sn (anlik) */
 
+/* ---- GPU (nvidia-smi, arka plan thread) ---- */
+static CRITICAL_SECTION g_gpuLock;
+static double  g_gpuUtil = 0, g_gpuTemp = 0, g_gpuPower = 0;
+static int     g_gpuOk = 0;
+static volatile int g_gpuRun = 0;
+static HANDLE  g_gpuThread = NULL;
+
 /* ---- Yollar (tepsi menusu icin) ---- */
 static char g_iniPath[MAX_PATH]  = "";
 static char g_deskPath[MAX_PATH] = "";
@@ -239,6 +246,58 @@ static void fmtBytes(double b, char *out, int n) {
     if (b >= 1073741824.0)  snprintf(out, n, "%.2f GB", b / 1073741824.0);
     else if (b >= 1048576.0) snprintf(out, n, "%.1f MB", b / 1048576.0);
     else                     snprintf(out, n, "%.0f KB", b / 1024.0);
+}
+
+/* Bir komutu gizli pencerede calistir, stdout'u out'a al. Basari: 1. */
+static int runCapture(const char *cmd, char *out, int n) {
+    SECURITY_ATTRIBUTES sa; memset(&sa, 0, sizeof(sa));
+    sa.nLength = sizeof(sa); sa.bInheritHandle = TRUE;
+    HANDLE rd = NULL, wr = NULL;
+    if (!CreatePipe(&rd, &wr, &sa, 0)) return 0;
+    SetHandleInformation(rd, HANDLE_FLAG_INHERIT, 0);
+
+    STARTUPINFO si; memset(&si, 0, sizeof(si));
+    si.cb = sizeof(si);
+    si.dwFlags = STARTF_USESTDHANDLES;
+    si.hStdOutput = wr; si.hStdError = wr;
+    PROCESS_INFORMATION pi; memset(&pi, 0, sizeof(pi));
+
+    char cmdline[256];
+    snprintf(cmdline, sizeof(cmdline), "%s", cmd);
+    BOOL ok = CreateProcess(NULL, cmdline, NULL, NULL, TRUE,
+                            CREATE_NO_WINDOW, NULL, NULL, &si, &pi);
+    CloseHandle(wr);
+    if (!ok) { CloseHandle(rd); return 0; }
+
+    int total = 0; DWORD br = 0; char buf[128];
+    while (ReadFile(rd, buf, sizeof(buf) - 1, &br, NULL) && br > 0)
+        if (total + (int)br < n - 1) { memcpy(out + total, buf, br); total += br; }
+    out[total] = 0;
+
+    CloseHandle(rd);
+    WaitForSingleObject(pi.hProcess, 3000);
+    CloseHandle(pi.hProcess); CloseHandle(pi.hThread);
+    return total > 0;
+}
+
+/* GPU bilgisini periyodik (~3 sn) olcen arka plan thread'i. */
+static DWORD WINAPI gpuThread(LPVOID p) {
+    (void)p;
+    const char *cmd = "nvidia-smi --query-gpu=utilization.gpu,temperature.gpu,power.draw"
+                      " --format=csv,noheader,nounits";
+    while (g_gpuRun) {
+        char out[256] = "";
+        double u = 0, t = 0, w = 0;
+        int ok = 0;
+        if (runCapture(cmd, out, sizeof(out)) &&
+            sscanf(out, "%lf , %lf , %lf", &u, &t, &w) >= 2)
+            ok = 1;
+        EnterCriticalSection(&g_gpuLock);
+        g_gpuOk = ok; g_gpuUtil = u; g_gpuTemp = t; g_gpuPower = w;
+        LeaveCriticalSection(&g_gpuLock);
+        for (int i = 0; i < 30 && g_gpuRun; i++) Sleep(100);  /* ~3 sn, durmaya duyarli */
+    }
+    return 0;
 }
 
 static void samplePower(void) {
@@ -817,9 +876,17 @@ static void paint(HWND hwnd) {
 
     drawText(mem, 16, 46, g_fontSml, RGB(150, 200, 160), g_powLine);
 
-    snprintf(buf, sizeof(buf), "Anlik guc: %.1f W  (%s)",
-             g_wattNow, g_wattReal ? "gercek olcum" : "tahmini");
-    drawText(mem, 16, 66, g_fontSml, RGB(240, 210, 120), buf);
+    {
+        double gu, gt, gw; int gok;
+        EnterCriticalSection(&g_gpuLock);
+        gok = g_gpuOk; gu = g_gpuUtil; gt = g_gpuTemp; gw = g_gpuPower;
+        LeaveCriticalSection(&g_gpuLock);
+        char gpu[64] = "";
+        if (gok) snprintf(gpu, sizeof(gpu), "      GPU: %%%.0f  %.0f C  %.0f W", gu, gt, gw);
+        snprintf(buf, sizeof(buf), "Anlik guc: %.1f W  (%s)%s",
+                 g_wattNow, g_wattReal ? "gercek olcum" : "tahmini", gpu);
+        drawText(mem, 16, 66, g_fontSml, RGB(240, 210, 120), buf);
+    }
 
     snprintf(buf, sizeof(buf), "En cok yoran: %s  (%%%.0f)", g_topProc, g_topProcPct);
     drawText(mem, 16, 86, g_fontSml, RGB(210, 180, 230), buf);
@@ -939,6 +1006,10 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         strcpy(g_nid.szTip, "Guc Izleyici");
         Shell_NotifyIcon(NIM_ADD, &g_nid);
 
+        InitializeCriticalSection(&g_gpuLock);
+        g_gpuRun = 1;
+        g_gpuThread = CreateThread(NULL, 0, gpuThread, NULL, 0, NULL);
+
         SetTimer(hwnd, ID_TIMER, g_cfgIntervalMs, NULL);
         return 0;
     }
@@ -982,6 +1053,9 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
 
     case WM_DESTROY:
         KillTimer(hwnd, ID_TIMER);
+        g_gpuRun = 0;
+        if (g_gpuThread) { WaitForSingleObject(g_gpuThread, 1500); CloseHandle(g_gpuThread); }
+        DeleteCriticalSection(&g_gpuLock);
         Shell_NotifyIcon(NIM_DELETE, &g_nid);
         if (g_trayIcon) DestroyIcon(g_trayIcon);
         DeleteObject(g_fontBig); DeleteObject(g_fontSml);

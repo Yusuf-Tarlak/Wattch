@@ -3,6 +3,13 @@
 Bu projedeki tüm önemli değişiklikler bu dosyada belgelenir.
 Format [Keep a Changelog](https://keepachangelog.com/) temel alınmıştır.
 
+## [1.5.0] - 2026-06-29
+
+### Eklenenler
+- **GPU izleme** — NVIDIA GPU kullanımı, sıcaklığı ve gücü `nvidia-smi` ile okunur.
+  Sorgu arka plan iş parçacığında ve gizli pencerede (`CreateProcess` + `CREATE_NO_WINDOW`)
+  yapılır; UI donmaz, konsol parlamaz. GPU yoksa satır otomatik gizlenir.
+
 ## [1.4.0] - 2026-06-29
 
 ### Eklenenler
