@@ -75,7 +75,8 @@ enum {
     S_SET_CURRENCY, S_SET_THEME, S_THEME_DARK, S_THEME_LIGHT, S_COUNT
 };
 static const char *STR[S_COUNT][2] = {
-    /* S_CPUMEM     */ { "CPU: %%%.0f     Bellek: %%%.0f", "CPU: %.0f%%     RAM: %.0f%%" },
+    /* S_CPUMEM     */ { "CPU: %%%.0f     Bellek: %%%.0f (%.1f/%.0f GB)",
+                         "CPU: %.0f%%     RAM: %.0f%% (%.1f/%.0f GB)" },
     /* S_WATT       */ { "Anlik guc: %.1f W  (%s)%s", "Power draw: %.1f W  (%s)%s" },
     /* S_WATT_REAL  */ { "gercek olcum", "measured" },
     /* S_WATT_EST   */ { "tahmini", "estimated" },
@@ -92,8 +93,8 @@ static const char *STR[S_COUNT][2] = {
                          "No alerts  (threshold %.0f%%, %d s sustained)" },
     /* S_ALERT_PREFIX*/{ "Uyarilar: ", "Alerts: " },
     /* S_ALERT_ITEM */ { "%s(%%%.0f)  ", "%s(%.0f%%)  " },
-    /* S_NETDISK    */ { "Ag  in: %s  out: %s  (bugun %s/%s)      Disk  oku: %s  yaz: %s",
-                         "Net  in: %s  out: %s  (today %s/%s)      Disk  read: %s  write: %s" },
+    /* S_NETDISK    */ { "Ag  in: %s  out: %s  (bugun %s/%s)      Disk  oku: %s  yaz: %s  bos: %.0f GB",
+                         "Net  in: %s  out: %s  (today %s/%s)      Disk  read: %s  write: %s  free: %.0f GB" },
     /* S_APPS_TITLE */ { "En cok yoran uygulamalar (oturum):", "Top apps by CPU (session):" },
     /* S_APPS_NONE  */ { "(henuz veri yok)", "(no data yet)" },
     /* S_APP_ROW    */ { "%d.  %-22.22s  %6.1f dk", "%d.  %-22.22s  %6.1f min" },
@@ -223,10 +224,14 @@ static int       g_haveNet = 0;
 static double    g_netDown = 0, g_netUp = 0;           /* bayt/sn (anlik) */
 static double    g_netDownToday = 0, g_netUpToday = 0; /* bayt (bugun)    */
 
+/* ---- Bellek (GB) ---- */
+static double    g_memUsedGB = 0, g_memTotalGB = 0;
+
 /* ---- Disk I/O (PhysicalDrive0) ---- */
 static ULONGLONG g_prevDiskR = 0, g_prevDiskW = 0;
 static int       g_haveDisk = 0;
 static double    g_diskR = 0, g_diskW = 0;             /* bayt/sn (anlik) */
+static double    g_diskFreeGB = 0;                     /* sistem diskinde bos alan */
 
 /* ---- GPU (nvidia-smi, arka plan thread) ---- */
 static CRITICAL_SECTION g_gpuLock;
@@ -300,7 +305,10 @@ static double sampleCpu(void) {
 
 static double sampleMem(void) {
     MEMORYSTATUSEX ms; ms.dwLength = sizeof(ms);
-    return GlobalMemoryStatusEx(&ms) ? (double)ms.dwMemoryLoad : 0.0;
+    if (!GlobalMemoryStatusEx(&ms)) return 0.0;
+    g_memTotalGB = ms.ullTotalPhys / 1073741824.0;
+    g_memUsedGB  = (ms.ullTotalPhys - ms.ullAvailPhys) / 1073741824.0;
+    return (double)ms.dwMemoryLoad;
 }
 
 /* Tum (loopback haric, acik) arayuzlerin toplam ag trafigini olc. */
@@ -347,6 +355,10 @@ static void sampleDisk(double elapsed) {
         g_prevDiskR = r; g_prevDiskW = w; g_haveDisk = 1;
     }
     CloseHandle(h);
+
+    ULARGE_INTEGER freeAvail;
+    if (GetDiskFreeSpaceEx(NULL, &freeAvail, NULL, NULL))
+        g_diskFreeGB = (double)freeAvail.QuadPart / 1073741824.0;
 }
 
 /* Bayt/sn -> insan-okur ("1.2 MB/s"). */
@@ -989,7 +1001,7 @@ static void paint(HWND hwnd) {
     FillRect(mem, &rc, bg); DeleteObject(bg);
 
     char buf[MAX_PATH + 64];
-    snprintf(buf, sizeof(buf), L(S_CPUMEM), g_cpuNow, g_memNow);
+    snprintf(buf, sizeof(buf), L(S_CPUMEM), g_cpuNow, g_memNow, g_memUsedGB, g_memTotalGB);
     drawText(mem, 16, 8, g_fontBig, P->title, buf);
 
     drawText(mem, 16, 46, g_fontSml, P->tPwr, g_powLine);
@@ -1065,7 +1077,7 @@ static void paint(HWND hwnd) {
         fmtRate(g_netDown, rd, sizeof(rd)); fmtRate(g_netUp, ru, sizeof(ru));
         fmtRate(g_diskR, dr, sizeof(dr));   fmtRate(g_diskW, dw, sizeof(dw));
         fmtBytes(g_netDownToday, td, sizeof(td)); fmtBytes(g_netUpToday, tu, sizeof(tu));
-        snprintf(buf, sizeof(buf), L(S_NETDISK), rd, ru, td, tu, dr, dw);
+        snprintf(buf, sizeof(buf), L(S_NETDISK), rd, ru, td, tu, dr, dw, g_diskFreeGB);
         drawText(mem, 16, 166, g_fontSml, P->tNet, buf);
     }
 

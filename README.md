@@ -35,7 +35,9 @@
 - **Uygulama sıralaması** — oturum boyunca CPU'yu en çok meşgul eden ilk 5 uygulama
   (biriken CPU dakikası).
 - **Ağ trafiği** — anlık indir/yükle hızı ve günlük toplam (IP Helper API).
-- **Disk I/O** — fiziksel diskin anlık okuma/yazma hızı (`IOCTL_DISK_PERFORMANCE`).
+- **Disk I/O** — fiziksel diskin anlık okuma/yazma hızı (`IOCTL_DISK_PERFORMANCE`) ve sistem
+  diskindeki boş alan.
+- **RAM detayı** — yüzdenin yanında kullanılan/toplam bellek (GB).
 - **GPU izleme** — NVIDIA GPU kullanımı, sıcaklığı ve gücü (`nvidia-smi`, arka plan
   iş parçacığında; GPU yoksa otomatik gizlenir).
 - **Koyu / Açık tema** — Ayarlar'dan anında değiştirilir (tüm arayüz tek bir renk

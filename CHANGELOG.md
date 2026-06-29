@@ -3,6 +3,12 @@
 Bu projedeki tüm önemli değişiklikler bu dosyada belgelenir.
 Format [Keep a Changelog](https://keepachangelog.com/) temel alınmıştır.
 
+## [1.8.1] - 2026-06-29
+
+### Eklenenler
+- **RAM (GB) detayı** — başlıkta yüzdenin yanında kullanılan/toplam bellek (örn. `(11.4/16 GB)`).
+- **Boş disk alanı** — ağ/disk satırında sistem diskindeki boş alan (`GetDiskFreeSpaceEx`).
+
 ## [1.8.0] - 2026-06-29
 
 ### Eklenenler
