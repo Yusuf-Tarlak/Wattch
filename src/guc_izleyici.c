@@ -33,6 +33,7 @@
 #include <ws2ipdef.h>
 #include <windows.h>
 #include <shellapi.h>
+#include <winioctl.h>
 #include <iphlpapi.h>
 #include <tlhelp32.h>
 #include <setupapi.h>
@@ -108,6 +109,11 @@ static ULONGLONG g_prevNetIn = 0, g_prevNetOut = 0;
 static int       g_haveNet = 0;
 static double    g_netDown = 0, g_netUp = 0;           /* bayt/sn (anlik) */
 static double    g_netDownToday = 0, g_netUpToday = 0; /* bayt (bugun)    */
+
+/* ---- Disk I/O (PhysicalDrive0) ---- */
+static ULONGLONG g_prevDiskR = 0, g_prevDiskW = 0;
+static int       g_haveDisk = 0;
+static double    g_diskR = 0, g_diskW = 0;             /* bayt/sn (anlik) */
 
 /* ---- Yollar (tepsi menusu icin) ---- */
 static char g_iniPath[MAX_PATH]  = "";
@@ -198,6 +204,27 @@ static void sampleNet(double elapsed) {
         g_netUpToday   += dou;
     }
     g_prevNetIn = in; g_prevNetOut = out; g_haveNet = 1;
+}
+
+/* Fiziksel diskin (PhysicalDrive0) anlik okuma/yazma hizini olc. */
+static void sampleDisk(double elapsed) {
+    HANDLE h = CreateFile("\\\\.\\PhysicalDrive0", 0,
+                          FILE_SHARE_READ | FILE_SHARE_WRITE, NULL,
+                          OPEN_EXISTING, 0, NULL);
+    if (h == INVALID_HANDLE_VALUE) return;
+    DISK_PERFORMANCE dp; DWORD br = 0;
+    if (DeviceIoControl(h, IOCTL_DISK_PERFORMANCE, NULL, 0, &dp, sizeof(dp), &br, NULL)) {
+        ULONGLONG r = (ULONGLONG)dp.BytesRead.QuadPart;
+        ULONGLONG w = (ULONGLONG)dp.BytesWritten.QuadPart;
+        if (g_haveDisk && elapsed > 0) {
+            double dr = (r >= g_prevDiskR) ? (double)(r - g_prevDiskR) : 0;
+            double dw = (w >= g_prevDiskW) ? (double)(w - g_prevDiskW) : 0;
+            g_diskR = dr / elapsed;
+            g_diskW = dw / elapsed;
+        }
+        g_prevDiskR = r; g_prevDiskW = w; g_haveDisk = 1;
+    }
+    CloseHandle(h);
 }
 
 /* Bayt/sn -> insan-okur ("1.2 MB/s"). */
@@ -496,6 +523,7 @@ static void onTick(void) {
     g_memNow = sampleMem();
     samplePower();
     sampleNet(elapsed);
+    sampleDisk(elapsed);
     sampleTopProcess(elapsed);
 
     double w = getBatteryWatts();
@@ -851,13 +879,15 @@ static void paint(HWND hwnd) {
         }
     }
 
-    /* ag trafigi satiri */
+    /* ag + disk trafigi satiri */
     {
-        char rd[16], ru[16], td[16], tu[16];
+        char rd[16], ru[16], dr[16], dw[16], td[16], tu[16];
         fmtRate(g_netDown, rd, sizeof(rd)); fmtRate(g_netUp, ru, sizeof(ru));
+        fmtRate(g_diskR, dr, sizeof(dr));   fmtRate(g_diskW, dw, sizeof(dw));
         fmtBytes(g_netDownToday, td, sizeof(td)); fmtBytes(g_netUpToday, tu, sizeof(tu));
         snprintf(buf, sizeof(buf),
-                 "Ag  indir: %s  yukle: %s    (bugun  indir: %s / yukle: %s)", rd, ru, td, tu);
+                 "Ag  in: %s  out: %s  (bugun %s/%s)      Disk  oku: %s  yaz: %s",
+                 rd, ru, td, tu, dr, dw);
         drawText(mem, 16, 166, g_fontSml, RGB(160, 200, 210), buf);
     }
 

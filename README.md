@@ -29,6 +29,7 @@
 - **Uygulama sıralaması** — oturum boyunca CPU'yu en çok meşgul eden ilk 5 uygulama
   (biriken CPU dakikası).
 - **Ağ trafiği** — anlık indir/yükle hızı ve günlük toplam (IP Helper API).
+- **Disk I/O** — fiziksel diskin anlık okuma/yazma hızı (`IOCTL_DISK_PERFORMANCE`).
 - **Ayarlanabilir** — `guc_config.ini` ile eşik, ölçüm aralığı, boşta süresi ve TL/kWh
   fiyatı değiştirilebilir (dosya yoksa açıklamalı varsayılan oluşturulur).
 - **Tepsi menüsü** — ekran görüntüsünü BMP kaydet, ayarları düzenle, log klasörünü aç.
@@ -138,6 +139,7 @@ GucIzleyici/
 | Sistem tepsisi / bildirim | `Shell_NotifyIcon` (`NIF_INFO`) + `CreateIconIndirect` (dinamik ikon) |
 | Aktif/boşta tespiti | `GetLastInputInfo` |
 | Ağ trafiği | `GetIfTable2` (IP Helper API) |
+| Disk I/O | `DeviceIoControl(IOCTL_DISK_PERFORMANCE)` |
 | Ayar dosyası | `GetPrivateProfileInt/String` (`guc_config.ini`) |
 | Ekran görüntüsü | `BitBlt` + `GetDIBits` → BMP |
 | Çizim | GDI (çift tamponlu `BitBlt`) |
@@ -154,11 +156,11 @@ kapandığında o dakikanın ortalaması hesaplanıp dakika tamponuna eklenir.
 - [x] Günlük istatistik & aktif/boşta süre takibi
 - [x] Uygulama bazlı CPU sıralaması (oturum)
 - [x] Ağ trafiği izleme (indir/yükle)
+- [x] Disk I/O izleme (oku/yaz)
 - [x] Ayar dosyası (`guc_config.ini`)
 - [x] Ekran görüntüsü kaydetme (tepsi menüsü)
 - [ ] GPU yükü / sıcaklık paneli
 - [ ] Açık/koyu tema ve İngilizce/Türkçe dil seçeneği
-- [ ] Disk I/O paneli
 
 ## 📝 Lisans
 

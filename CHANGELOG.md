@@ -3,6 +3,12 @@
 Bu projedeki tüm önemli değişiklikler bu dosyada belgelenir.
 Format [Keep a Changelog](https://keepachangelog.com/) temel alınmıştır.
 
+## [1.4.0] - 2026-06-29
+
+### Eklenenler
+- **Disk I/O izleme** — fiziksel diskin (PhysicalDrive0) anlık okuma/yazma hızı
+  (`IOCTL_DISK_PERFORMANCE`). Ağ satırıyla birleşik gösterilir.
+
 ## [1.3.0] - 2026-06-29
 
 ### Eklenenler
