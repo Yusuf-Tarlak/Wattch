@@ -4,8 +4,10 @@
 *.o
 *.obj
 
-# Uygulama log dosyasi (kullaniciya ozel veri)
+# Uygulama log/ayar/ciktilari (kullaniciya ozel)
 guc_log.csv
+guc_config.ini
+guc_goruntu_*.bmp
 
 # Editor / IDE
 .vscode/

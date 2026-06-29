@@ -7,7 +7,7 @@ RC      := src/guc_izleyici.rc
 RES     := build/res.o
 OUT     := build/GucIzleyici.exe
 CFLAGS  := -O2 -Wall -mwindows
-LIBS    := -lgdi32 -lsetupapi
+LIBS    := -lgdi32 -lsetupapi -liphlpapi
 
 ifeq ($(OS),Windows_NT)
     MKDIR_BUILD := if not exist build mkdir build

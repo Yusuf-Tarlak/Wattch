@@ -3,6 +3,17 @@
 Bu projedeki tüm önemli değişiklikler bu dosyada belgelenir.
 Format [Keep a Changelog](https://keepachangelog.com/) temel alınmıştır.
 
+## [1.3.0] - 2026-06-29
+
+### Eklenenler
+- **Ayar dosyası** — `guc_config.ini`: uyarı eşiği, ölçüm aralığı, boşta süresi ve elektrik
+  birim fiyatı (TL/kWh) ayarlanabilir; dosya yoksa açıklamalı varsayılan oluşturulur.
+- **Uygulama bazlı CPU sıralaması** — oturum boyunca CPU'yu en çok meşgul eden ilk 5 uygulama
+  (biriken CPU dakikası), sağ üstte liste.
+- **Ağ trafiği** — anlık indir/yükle hızı ve günlük toplam (`GetIfTable2`).
+- **Tepsi menüsü eylemleri** — "Görüntüyü Kaydet (BMP)", "Ayarları Düzenle", "Log Klasörünü Aç".
+- Pencere iki sütunlu daha geniş yerleşime taşındı (1180×836).
+
 ## [1.2.0] - 2026-06-28
 
 ### Eklenenler

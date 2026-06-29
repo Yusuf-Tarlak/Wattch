@@ -17,7 +17,7 @@ Write-Host "[1/2] Kaynak derleniyor (windres)..." -ForegroundColor Cyan
 windres $rc -o $res
 
 Write-Host "[2/2] Baglaniyor (gcc)..." -ForegroundColor Cyan
-gcc $src $res -o $out -O2 -Wall -mwindows -lgdi32 -lsetupapi
+gcc $src $res -o $out -O2 -Wall -mwindows -lgdi32 -lsetupapi -liphlpapi
 
 Write-Host "Tamamlandi: $out" -ForegroundColor Green
 

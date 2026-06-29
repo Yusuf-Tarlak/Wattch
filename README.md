@@ -26,6 +26,12 @@
   bildirimi gönderir ve son aşım kayıtlarını (saat + zirve) ekranda listeler.
 - **Günlük istatistik & aktiflik** — bugünün ortalama yükü, en yoğun saati ve oturum
   boyunca aktif/boşta süresi (`GetLastInputInfo`).
+- **Uygulama sıralaması** — oturum boyunca CPU'yu en çok meşgul eden ilk 5 uygulama
+  (biriken CPU dakikası).
+- **Ağ trafiği** — anlık indir/yükle hızı ve günlük toplam (IP Helper API).
+- **Ayarlanabilir** — `guc_config.ini` ile eşik, ölçüm aralığı, boşta süresi ve TL/kWh
+  fiyatı değiştirilebilir (dosya yoksa açıklamalı varsayılan oluşturulur).
+- **Tepsi menüsü** — ekran görüntüsünü BMP kaydet, ayarları düzenle, log klasörünü aç.
 - **Gerçek güç (Watt) ölçümü** — dizüstüde pil sürücüsünden anlık tüketim okunur
   (`IOCTL_BATTERY_QUERY_STATUS`). Okunamıyorsa CPU yüküne dayalı tahmin gösterilir.
 - **En çok yoran uygulama** — o an CPU'yu en çok kullanan process'in adı ve yüzdesi.
@@ -70,11 +76,11 @@ make clean      # build/ klasörünü temizler
 ### Yöntem 3 — Elle (tek satır)
 ```bash
 windres src/guc_izleyici.rc -o build/res.o
-gcc src/guc_izleyici.c build/res.o -o build/GucIzleyici.exe -O2 -Wall -mwindows -lgdi32 -lsetupapi
+gcc src/guc_izleyici.c build/res.o -o build/GucIzleyici.exe -O2 -Wall -mwindows -lgdi32 -lsetupapi -liphlpapi
 ```
 
 > İkon/sürüm bilgisine ihtiyacınız yoksa kaynak dosyayı tek başına da derleyebilirsiniz:
-> `gcc src/guc_izleyici.c -o GucIzleyici.exe -mwindows -lgdi32 -lsetupapi -O2`
+> `gcc src/guc_izleyici.c -o GucIzleyici.exe -mwindows -lgdi32 -lsetupapi -liphlpapi -O2`
 
 ## 🚀 Kullanım
 
@@ -87,6 +93,20 @@ zaman,cpu_yuzde,bellek_yuzde,guc_watt
 2026-06-28 13:04:31,8.6,62.0,15.0
 ```
 Bu dosyayı Excel/LibreOffice ile açıp geçmiş analizini kendiniz de yapabilirsiniz.
+
+### Ayarlar (`guc_config.ini`)
+İlk çalıştırmada `.exe`'nin yanında açıklamalı bir `guc_config.ini` oluşturulur:
+
+```ini
+[ayarlar]
+esik=85          ; yüksek-CPU uyarı eşiği (%)
+sure_sn=8        ; eşik üstünde kaç sn sürekli kalınca uyarı
+bosta_ms=60000   ; bu kadar ms girdisizlik = boşta
+tl_kwh=2.5       ; elektrik birim fiyatı (TL/kWh)
+aralik_ms=1000   ; ölçüm aralığı (ms)
+```
+
+Tepsi ikonuna sağ tıklayıp **Ayarları Düzenle** ile açabilirsiniz (değişiklik için uygulamayı yeniden başlatın).
 
 ## 📁 Proje yapısı
 
@@ -117,6 +137,9 @@ GucIzleyici/
 | Gerçek güç (Watt) | `SetupDi*` + `DeviceIoControl(IOCTL_BATTERY_QUERY_STATUS)` |
 | Sistem tepsisi / bildirim | `Shell_NotifyIcon` (`NIF_INFO`) + `CreateIconIndirect` (dinamik ikon) |
 | Aktif/boşta tespiti | `GetLastInputInfo` |
+| Ağ trafiği | `GetIfTable2` (IP Helper API) |
+| Ayar dosyası | `GetPrivateProfileInt/String` (`guc_config.ini`) |
+| Ekran görüntüsü | `BitBlt` + `GetDIBits` → BMP |
 | Çizim | GDI (çift tamponlu `BitBlt`) |
 
 Veriler dairesel tamponlarda (ring buffer) tutulur: 120 saniye + 60 dakika. Her dakika
@@ -129,10 +152,13 @@ kapandığında o dakikanın ortalaması hesaplanıp dakika tamponuna eklenir.
 - [x] Sistem tepsisi (tray) ikonu — kapatınca arka planda çalışmaya devam etme
 - [x] Eşik aşımında Windows bildirimi + aşım kayıtları
 - [x] Günlük istatistik & aktif/boşta süre takibi
+- [x] Uygulama bazlı CPU sıralaması (oturum)
+- [x] Ağ trafiği izleme (indir/yükle)
+- [x] Ayar dosyası (`guc_config.ini`)
+- [x] Ekran görüntüsü kaydetme (tepsi menüsü)
 - [ ] GPU yükü / sıcaklık paneli
-- [ ] Uygulama bazlı güç sıralaması (zaman içinde toplanmış)
-- [ ] Ayar dosyası (`config.ini`): örnekleme aralığı, eşik, birim fiyat, tema
 - [ ] Açık/koyu tema ve İngilizce/Türkçe dil seçeneği
+- [ ] Disk I/O paneli
 
 ## 📝 Lisans
 

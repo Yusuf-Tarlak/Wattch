@@ -24,7 +24,7 @@ jobs:
         run: |
           mkdir -p build
           windres src/guc_izleyici.rc -o build/res.o
-          gcc src/guc_izleyici.c build/res.o -o build/GucIzleyici.exe -O2 -Wall -mwindows -lgdi32 -lsetupapi
+          gcc src/guc_izleyici.c build/res.o -o build/GucIzleyici.exe -O2 -Wall -mwindows -lgdi32 -lsetupapi -liphlpapi
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4

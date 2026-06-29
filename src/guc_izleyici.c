@@ -22,13 +22,24 @@
  *   gcc src/guc_izleyici.c build/res.o -o build/GucIzleyici.exe -O2 -Wall -mwindows -lgdi32 -lsetupapi
  */
 
+#ifndef _WIN32_WINNT
+#define _WIN32_WINNT 0x0600   /* Vista+ : GetIfTable2 vb. icin */
+#endif
+#ifndef WINVER
+#define WINVER 0x0600
+#endif
+
+#include <winsock2.h>         /* iphlpapi'den once gelmeli */
+#include <ws2ipdef.h>
 #include <windows.h>
 #include <shellapi.h>
+#include <iphlpapi.h>
 #include <tlhelp32.h>
 #include <setupapi.h>
 #include <batclass.h>
 #include <devguid.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <time.h>
 
@@ -37,17 +48,23 @@
 #define HEAT_DAYS       7   /* isi haritasi: son 7 gun       */
 #define MAX_PROC     4096
 #define ID_TIMER        1
-#define TL_PER_KWH    2.5   /* tahmini elektrik birim fiyati (TL/kWh) */
+#define ALERT_HYSTER  15.0   /* episodu kapatma histerezisi (%)   */
+#define APP_MAX       256    /* uygulama siralamasi tablo boyutu  */
 
-#define ALERT_THRESHOLD 85.0   /* yuksek-CPU uyari esigi (%)            */
-#define ALERT_SUSTAIN   8      /* esik ustunde kac sn surekli -> uyari  */
-#define ALERT_HYSTER    15.0   /* episodu kapatma histerezisi (%)       */
-#define IDLE_MS         60000  /* bu kadar ms girdisizlik = bosta       */
+/* Ayarlar - guc_config.ini'den yuklenir (asagida varsayilanlar). */
+static double g_cfgThreshold  = 85.0;
+static int    g_cfgSustain    = 8;
+static int    g_cfgIdleMs     = 60000;
+static double g_cfgPrice      = 2.5;
+static int    g_cfgIntervalMs = 1000;
 
 /* Tepsi (tray) mesaj/komut kimlikleri */
-#define WM_TRAYICON  (WM_APP + 1)
-#define ID_TRAY_SHOW 1001
-#define ID_TRAY_EXIT 1002
+#define WM_TRAYICON    (WM_APP + 1)
+#define ID_TRAY_SHOW   1001
+#define ID_TRAY_EXIT   1002
+#define ID_TRAY_CONFIG 1003
+#define ID_TRAY_LOGDIR 1004
+#define ID_TRAY_SNAP   1005
 
 /* ---- Saniyelik (canli) gecmis: dairesel tampon ---- */
 static double  g_sec[SEC_HISTORY];
@@ -80,6 +97,21 @@ static int     g_alertN = 0;             /* kayitli uyari (en yeni sonda) */
 static int     g_overSecs = 0, g_alerting = 0;
 static double  g_episodePeak = 0.0;
 static double  g_activeSecs = 0.0, g_idleSecs = 0.0;   /* bu oturum */
+
+/* ---- Uygulama bazli CPU siralamasi (oturum/gun) ---- */
+typedef struct { char name[64]; double cpuSec; } AppAccum;
+static AppAccum g_apps[APP_MAX];
+static int      g_appsN = 0;
+
+/* ---- Ag trafigi ---- */
+static ULONGLONG g_prevNetIn = 0, g_prevNetOut = 0;
+static int       g_haveNet = 0;
+static double    g_netDown = 0, g_netUp = 0;           /* bayt/sn (anlik) */
+static double    g_netDownToday = 0, g_netUpToday = 0; /* bayt (bugun)    */
+
+/* ---- Yollar (tepsi menusu icin) ---- */
+static char g_iniPath[MAX_PATH]  = "";
+static char g_deskPath[MAX_PATH] = "";
 
 /* ---- Anlik durum ---- */
 static double  g_cpuNow = 0.0, g_memNow = 0.0;
@@ -141,6 +173,45 @@ static double sampleCpu(void) {
 static double sampleMem(void) {
     MEMORYSTATUSEX ms; ms.dwLength = sizeof(ms);
     return GlobalMemoryStatusEx(&ms) ? (double)ms.dwMemoryLoad : 0.0;
+}
+
+/* Tum (loopback haric, acik) arayuzlerin toplam ag trafigini olc. */
+static void sampleNet(double elapsed) {
+    PMIB_IF_TABLE2 t = NULL;
+    if (GetIfTable2(&t) != NO_ERROR || !t) return;
+    ULONGLONG in = 0, out = 0;
+    for (ULONG i = 0; i < t->NumEntries; i++) {
+        MIB_IF_ROW2 *r = &t->Table[i];
+        if (r->Type == IF_TYPE_SOFTWARE_LOOPBACK) continue;
+        if (r->OperStatus != IfOperStatusUp) continue;
+        in  += r->InOctets;
+        out += r->OutOctets;
+    }
+    FreeMibTable(t);
+
+    if (g_haveNet && elapsed > 0) {
+        double di  = (in  >= g_prevNetIn)  ? (double)(in  - g_prevNetIn)  : 0;
+        double dou = (out >= g_prevNetOut) ? (double)(out - g_prevNetOut) : 0;
+        g_netDown = di / elapsed;
+        g_netUp   = dou / elapsed;
+        g_netDownToday += di;
+        g_netUpToday   += dou;
+    }
+    g_prevNetIn = in; g_prevNetOut = out; g_haveNet = 1;
+}
+
+/* Bayt/sn -> insan-okur ("1.2 MB/s"). */
+static void fmtRate(double bps, char *out, int n) {
+    if (bps >= 1048576.0)   snprintf(out, n, "%.1f MB/s", bps / 1048576.0);
+    else if (bps >= 1024.0) snprintf(out, n, "%.0f KB/s", bps / 1024.0);
+    else                    snprintf(out, n, "%.0f B/s", bps);
+}
+
+/* Bayt -> insan-okur ("1.2 GB"). */
+static void fmtBytes(double b, char *out, int n) {
+    if (b >= 1073741824.0)  snprintf(out, n, "%.2f GB", b / 1073741824.0);
+    else if (b >= 1048576.0) snprintf(out, n, "%.1f MB", b / 1048576.0);
+    else                     snprintf(out, n, "%.0f KB", b / 1024.0);
 }
 
 static void samplePower(void) {
@@ -214,6 +285,33 @@ static ULONGLONG procBusy(HANDLE h) {
     return ft2ull(k) + ft2ull(u);
 }
 
+/* Bir uygulamanin biriken CPU suresine (cpu-cekirdek-sn) ekle. */
+static void addAppTime(const char *name, double secs) {
+    if (secs <= 0) return;
+    for (int i = 0; i < g_appsN; i++)
+        if (strcmp(g_apps[i].name, name) == 0) { g_apps[i].cpuSec += secs; return; }
+    if (g_appsN < APP_MAX) {
+        snprintf(g_apps[g_appsN].name, sizeof(g_apps[g_appsN].name), "%.63s", name);
+        g_apps[g_appsN].cpuSec = secs;
+        g_appsN++;
+    }
+}
+
+/* En cok CPU biriktiren ilk k uygulamayi out[] icine doldur, sayisini dondur. */
+static int topApps(AppAccum *out, int k) {
+    static char used[APP_MAX];
+    memset(used, 0, sizeof(used));
+    int got = 0;
+    for (int n = 0; n < k; n++) {
+        int best = -1; double bv = 0;
+        for (int i = 0; i < g_appsN; i++)
+            if (!used[i] && g_apps[i].cpuSec > bv) { bv = g_apps[i].cpuSec; best = i; }
+        if (best < 0) break;
+        used[best] = 1; out[got++] = g_apps[best];
+    }
+    return got;
+}
+
 /* O an CPU'yu en cok kullanan process'i bul. */
 static void sampleTopProcess(double elapsedSec) {
     if (elapsedSec <= 0) return;
@@ -241,6 +339,7 @@ static void sampleTopProcess(double elapsedSec) {
                 if (g_prevProc[j].pid == pe.th32ProcessID) { prev = g_prevProc[j].t; found = 1; break; }
 
             if (found && t >= prev) {
+                addAppTime(pe.szExeFile, (double)(t - prev) / 1e7);  /* cpu-cekirdek-sn */
                 double pct = (double)(t - prev) / (elapsedSec * 1e7 * g_ncpu) * 100.0;
                 if (pct > bestPct) {
                     bestPct = pct;
@@ -355,7 +454,7 @@ static void notifyHigh(double cpu) {
     g_nid.dwInfoFlags = NIIF_WARNING;
     strcpy(g_nid.szInfoTitle, "Guc Izleyici - Yuksek CPU");
     snprintf(g_nid.szInfo, sizeof(g_nid.szInfo),
-             "CPU %d sn boyunca %%%.0f uzerinde.", ALERT_SUSTAIN, cpu);
+             "CPU %d sn boyunca %%%.0f uzerinde.", g_cfgSustain, cpu);
     Shell_NotifyIcon(NIM_MODIFY, &g_nid);
 }
 
@@ -396,6 +495,7 @@ static void onTick(void) {
     g_cpuNow = sampleCpu();
     g_memNow = sampleMem();
     samplePower();
+    sampleNet(elapsed);
     sampleTopProcess(elapsed);
 
     double w = getBatteryWatts();
@@ -410,27 +510,28 @@ static void onTick(void) {
     int dk = dayKeyOf(now);
     if (g_energyDay == -1) g_energyDay = dk;
     if (dk != g_energyDay) {                 /* gun degisti -> gunluk sayaclari sifirla */
-        g_energyTodayWh = 0; g_activeSecs = 0; g_idleSecs = 0; g_energyDay = dk;
+        g_energyTodayWh = 0; g_activeSecs = 0; g_idleSecs = 0; g_appsN = 0;
+        g_netDownToday = 0; g_netUpToday = 0; g_energyDay = dk;
     }
     if (elapsed > 0 && elapsed < 10) {
         double e = g_wattNow * elapsed / 3600.0;
         g_energyTotalWh += e;
         g_energyTodayWh += e;
-        if (idleMs() < IDLE_MS) g_activeSecs += elapsed; else g_idleSecs += elapsed;
+        if (idleMs() < g_cfgIdleMs) g_activeSecs += elapsed; else g_idleSecs += elapsed;
     }
 
-    /* yuksek-CPU uyarisi (esik ustunde ALERT_SUSTAIN sn surekli kalinca) */
-    if (g_cpuNow >= ALERT_THRESHOLD) {
+    /* yuksek-CPU uyarisi (esik ustunde g_cfgSustain sn surekli kalinca) */
+    if (g_cpuNow >= g_cfgThreshold) {
         g_overSecs++;
         if (g_cpuNow > g_episodePeak) g_episodePeak = g_cpuNow;
-        if (!g_alerting && g_overSecs >= ALERT_SUSTAIN) {
+        if (!g_alerting && g_overSecs >= g_cfgSustain) {
             g_alerting = 1;
             notifyHigh(g_cpuNow);
             if (g_alertN >= 5) { memmove(&g_alerts[0], &g_alerts[1], sizeof(Alert) * 4); g_alertN = 4; }
             g_alerts[g_alertN].when = now; g_alerts[g_alertN].peak = g_episodePeak; g_alertN++;
         }
         if (g_alerting && g_alertN > 0) g_alerts[g_alertN - 1].peak = g_episodePeak;
-    } else if (g_cpuNow < ALERT_THRESHOLD - ALERT_HYSTER) {
+    } else if (g_cpuNow < g_cfgThreshold - ALERT_HYSTER) {
         g_overSecs = 0; g_alerting = 0; g_episodePeak = 0;
     }
 
@@ -499,6 +600,55 @@ static void showFromTray(HWND hwnd) {
     ShowWindow(hwnd, SW_RESTORE);
     SetForegroundWindow(hwnd);
     g_inTray = 0;
+}
+
+static void trayBalloon(const char *title, const char *msg, DWORD flag) {
+    g_nid.uFlags = NIF_INFO;
+    g_nid.dwInfoFlags = flag;
+    snprintf(g_nid.szInfoTitle, sizeof(g_nid.szInfoTitle), "%s", title);
+    snprintf(g_nid.szInfo, sizeof(g_nid.szInfo), "%s", msg);
+    Shell_NotifyIcon(NIM_MODIFY, &g_nid);
+}
+
+/* Pencerenin anlik goruntusunu masaustune BMP olarak kaydet (saf GDI). */
+static void saveSnapshot(HWND hwnd) {
+    RECT rc; GetClientRect(hwnd, &rc);
+    int w = rc.right, h = rc.bottom;
+    if (w < 1 || h < 1) return;
+
+    HDC dc = GetDC(hwnd);
+    HDC mdc = CreateCompatibleDC(dc);
+    HBITMAP bmp = CreateCompatibleBitmap(dc, w, h);
+    HGDIOBJ ob = SelectObject(mdc, bmp);
+    BitBlt(mdc, 0, 0, w, h, dc, 0, 0, SRCCOPY);
+    SelectObject(mdc, ob);
+
+    BITMAPINFOHEADER bi; memset(&bi, 0, sizeof(bi));
+    bi.biSize = sizeof(bi); bi.biWidth = w; bi.biHeight = h;
+    bi.biPlanes = 1; bi.biBitCount = 24; bi.biCompression = BI_RGB;
+    int stride = ((w * 3 + 3) & ~3), imgSize = stride * h;
+    BYTE *bits = (BYTE *)malloc(imgSize);
+    char path[MAX_PATH] = "";
+    if (bits && GetDIBits(mdc, bmp, 0, h, bits, (BITMAPINFO *)&bi, DIB_RGB_COLORS)) {
+        char ts[32];
+        time_t now = time(NULL);
+        strftime(ts, sizeof(ts), "%Y%m%d_%H%M%S", localtime(&now));
+        snprintf(path, sizeof(path), "%.200s\\guc_goruntu_%.20s.bmp", g_deskPath, ts);
+        FILE *f = fopen(path, "wb");
+        if (f) {
+            BITMAPFILEHEADER fh; memset(&fh, 0, sizeof(fh));
+            fh.bfType = 0x4D42;
+            fh.bfOffBits = sizeof(fh) + sizeof(bi);
+            fh.bfSize = fh.bfOffBits + imgSize;
+            fwrite(&fh, sizeof(fh), 1, f);
+            fwrite(&bi, sizeof(bi), 1, f);
+            fwrite(bits, imgSize, 1, f);
+            fclose(f);
+        }
+    }
+    free(bits);
+    DeleteObject(bmp); DeleteDC(mdc); ReleaseDC(hwnd, dc);
+    if (path[0]) trayBalloon("Guc Izleyici", "Goruntu masaustune kaydedildi.", NIIF_INFO);
 }
 
 /* ---------------- Cizim ---------------- */
@@ -647,7 +797,7 @@ static void paint(HWND hwnd) {
     drawText(mem, 16, 86, g_fontSml, RGB(210, 180, 230), buf);
 
     snprintf(buf, sizeof(buf), "Bugun: %.2f kWh (~%.2f TL)    Toplam: %.2f kWh",
-             g_energyTodayWh / 1000.0, g_energyTodayWh / 1000.0 * TL_PER_KWH,
+             g_energyTodayWh / 1000.0, g_energyTodayWh / 1000.0 * g_cfgPrice,
              g_energyTotalWh / 1000.0);
     drawText(mem, 16, 106, g_fontSml, RGB(120, 210, 200), buf);
 
@@ -672,7 +822,7 @@ static void paint(HWND hwnd) {
         char al[256];
         if (g_alertN == 0) {
             snprintf(al, sizeof(al), "Uyari yok  (esik %%%.0f, %d sn surekli)",
-                     ALERT_THRESHOLD, ALERT_SUSTAIN);
+                     g_cfgThreshold, g_cfgSustain);
         } else {
             int off = snprintf(al, sizeof(al), "Uyarilar: ");
             for (int i = g_alertN - 1; i >= 0 && off < (int)sizeof(al) - 16; i--) {
@@ -684,19 +834,46 @@ static void paint(HWND hwnd) {
                  g_alertN ? RGB(240, 120, 120) : RGB(120, 130, 145), al);
     }
 
+    /* sag ust: en cok yoran uygulamalar (oturum) */
+    {
+        int lbx = 640;
+        drawText(mem, lbx, 46, g_fontSml, RGB(170, 195, 215),
+                 "En cok yoran uygulamalar (oturum):");
+        AppAccum top[5];
+        int tn = topApps(top, 5);
+        if (tn == 0)
+            drawText(mem, lbx, 66, g_fontSml, RGB(120, 130, 145), "(henuz veri yok)");
+        for (int i = 0; i < tn; i++) {
+            char row[96];
+            snprintf(row, sizeof(row), "%d.  %-22.22s  %6.1f dk",
+                     i + 1, top[i].name, top[i].cpuSec / 60.0);
+            drawText(mem, lbx, 66 + i * 20, g_fontSml, RGB(205, 200, 220), row);
+        }
+    }
+
+    /* ag trafigi satiri */
+    {
+        char rd[16], ru[16], td[16], tu[16];
+        fmtRate(g_netDown, rd, sizeof(rd)); fmtRate(g_netUp, ru, sizeof(ru));
+        fmtBytes(g_netDownToday, td, sizeof(td)); fmtBytes(g_netUpToday, tu, sizeof(tu));
+        snprintf(buf, sizeof(buf),
+                 "Ag  indir: %s  yukle: %s    (bugun  indir: %s / yukle: %s)", rd, ru, td, tu);
+        drawText(mem, 16, 166, g_fontSml, RGB(160, 200, 210), buf);
+    }
+
     int marginL = 16, marginR = 50;
 
-    RECT live = { marginL, 184, rc.right - marginR, 300 };
+    RECT live = { marginL, 200, rc.right - marginR, 316 };
     drawText(mem, live.left, live.top - 18, g_fontSml, RGB(120, 190, 230),
              "Canli CPU kullanimi (son 2 dakika)");
     drawLive(mem, live);
 
-    RECT mins = { marginL, 338, rc.right - marginR, 470 };
+    RECT mins = { marginL, 354, rc.right - marginR, 486 };
     drawText(mem, mins.left, mins.top - 18, g_fontSml, RGB(120, 190, 230),
              "Dakika ortalamasi (son 60 dakika) - en yuksek dakika kirmizi");
     drawMinutes(mem, mins);
 
-    RECT heat = { marginL + 36, 512, rc.right - 16, 658 };
+    RECT heat = { marginL + 36, 528, rc.right - 16, 674 };
     drawText(mem, marginL, heat.top - 20, g_fontSml, RGB(120, 190, 230),
              "Gunluk isi haritasi (son 7 gun x 24 saat) - koyu=dusuk, kirmizi=yuksek");
     drawHeatmap(mem, heat);
@@ -732,7 +909,7 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         strcpy(g_nid.szTip, "Guc Izleyici");
         Shell_NotifyIcon(NIM_ADD, &g_nid);
 
-        SetTimer(hwnd, ID_TIMER, 1000, NULL);
+        SetTimer(hwnd, ID_TIMER, g_cfgIntervalMs, NULL);
         return 0;
     }
     case WM_TIMER:    onTick(); InvalidateRect(hwnd, NULL, FALSE); return 0;
@@ -745,9 +922,13 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         } else if (lp == WM_RBUTTONUP) {
             POINT pt; GetCursorPos(&pt);
             HMENU m = CreatePopupMenu();
-            AppendMenu(m, MF_STRING, ID_TRAY_SHOW, "Goster");
+            AppendMenu(m, MF_STRING, ID_TRAY_SHOW,   "Goster");
+            AppendMenu(m, MF_STRING, ID_TRAY_SNAP,   "Goruntuyu Kaydet (BMP)");
             AppendMenu(m, MF_SEPARATOR, 0, NULL);
-            AppendMenu(m, MF_STRING, ID_TRAY_EXIT, "Cikis");
+            AppendMenu(m, MF_STRING, ID_TRAY_CONFIG, "Ayarlari Duzenle");
+            AppendMenu(m, MF_STRING, ID_TRAY_LOGDIR, "Log Klasorunu Ac");
+            AppendMenu(m, MF_SEPARATOR, 0, NULL);
+            AppendMenu(m, MF_STRING, ID_TRAY_EXIT,   "Cikis");
             SetForegroundWindow(hwnd);
             TrackPopupMenu(m, TPM_RIGHTBUTTON, pt.x, pt.y, 0, hwnd, NULL);
             DestroyMenu(m);
@@ -755,8 +936,13 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         return 0;
 
     case WM_COMMAND:
-        if (LOWORD(wp) == ID_TRAY_SHOW) showFromTray(hwnd);
-        else if (LOWORD(wp) == ID_TRAY_EXIT) DestroyWindow(hwnd);
+        switch (LOWORD(wp)) {
+        case ID_TRAY_SHOW:   showFromTray(hwnd); break;
+        case ID_TRAY_SNAP:   saveSnapshot(hwnd); break;
+        case ID_TRAY_CONFIG: ShellExecute(hwnd, "open", g_iniPath, NULL, NULL, SW_SHOWNORMAL); break;
+        case ID_TRAY_LOGDIR: ShellExecute(hwnd, "explore", g_deskPath, NULL, NULL, SW_SHOWNORMAL); break;
+        case ID_TRAY_EXIT:   DestroyWindow(hwnd); break;
+        }
         return 0;
 
     case WM_CLOSE:                       /* kapatma -> tepsiye kucul */
@@ -775,11 +961,54 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     return DefWindowProc(hwnd, msg, wp, lp);
 }
 
+/* Ayarlari guc_config.ini'den yukle; dosya yoksa aciklamali varsayilani olustur. */
+static void loadConfig(void) {
+    char *ini = g_iniPath;
+    GetModuleFileName(NULL, ini, MAX_PATH);
+    char *p = strrchr(ini, '\\');
+    if (p) *(p + 1) = 0; else ini[0] = 0;
+    strncat(ini, "guc_config.ini", MAX_PATH - strlen(ini) - 1);
+
+    if (GetFileAttributes(ini) == INVALID_FILE_ATTRIBUTES) {
+        FILE *f = fopen(ini, "w");
+        if (f) {
+            fprintf(f,
+                "; Guc Izleyici ayarlari\n"
+                "[ayarlar]\n"
+                "; Yuksek-CPU uyari esigi (%%)\n"
+                "esik=85\n"
+                "; Esik ustunde kac saniye surekli kalinca uyari verilir\n"
+                "sure_sn=8\n"
+                "; Bu kadar ms girdisizlik bosta sayilir (60000 = 60 sn)\n"
+                "bosta_ms=60000\n"
+                "; Elektrik birim fiyati (TL/kWh)\n"
+                "tl_kwh=2.5\n"
+                "; Olcum araligi (ms)\n"
+                "aralik_ms=1000\n");
+            fclose(f);
+        }
+    }
+    g_cfgThreshold   = (double)GetPrivateProfileInt("ayarlar", "esik", 85, ini);
+    g_cfgSustain     = GetPrivateProfileInt("ayarlar", "sure_sn", 8, ini);
+    g_cfgIdleMs      = GetPrivateProfileInt("ayarlar", "bosta_ms", 60000, ini);
+    g_cfgIntervalMs  = GetPrivateProfileInt("ayarlar", "aralik_ms", 1000, ini);
+    char buf[32];
+    GetPrivateProfileString("ayarlar", "tl_kwh", "2.5", buf, sizeof(buf), ini);
+    g_cfgPrice = atof(buf);
+
+    if (g_cfgIntervalMs < 200)  g_cfgIntervalMs = 200;
+    if (g_cfgSustain < 1)       g_cfgSustain = 1;
+    if (g_cfgThreshold < 10)    g_cfgThreshold = 10;
+    if (g_cfgPrice < 0)         g_cfgPrice = 0;
+}
+
 int WINAPI WinMain(HINSTANCE hInst, HINSTANCE hPrev, LPSTR cmd, int show) {
     (void)hPrev; (void)cmd;
+    loadConfig();
 
     char path[MAX_PATH];
     if (GetEnvironmentVariable("USERPROFILE", path, MAX_PATH)) {
+        snprintf(g_deskPath, sizeof(g_deskPath), "%.240s\\Desktop", path);
         strncat(path, "\\Desktop\\guc_log.csv", MAX_PATH - strlen(path) - 1);
         loadHistory(path);                       /* once gecmisi yukle */
         int yeni = (GetFileAttributes(path) == INVALID_FILE_ATTRIBUTES);
@@ -796,7 +1025,7 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE hPrev, LPSTR cmd, int show) {
     RegisterClass(&wc);
 
     HWND hwnd = CreateWindow(wc.lpszClassName, "Guc Izleyici - CPU/Guc Grafigi",
-        WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT, 920, 800,
+        WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT, 1180, 836,
         NULL, NULL, hInst, NULL);
     ShowWindow(hwnd, show);
     UpdateWindow(hwnd);
