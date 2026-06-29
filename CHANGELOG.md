@@ -3,6 +3,14 @@
 Bu projedeki tüm önemli değişiklikler bu dosyada belgelenir.
 Format [Keep a Changelog](https://keepachangelog.com/) temel alınmıştır.
 
+## [1.7.0] - 2026-06-29
+
+### Eklenenler
+- **Ayarlar penceresi** — uygulama içi diyalog (kaynak tabanlı): eşik, eşik süresi, boşta
+  süresi, TL/kWh fiyatı, ölçüm aralığı ve dil. **Tamam** ile anında uygulanır (ölçüm
+  zamanlayıcısı yeniden kurulur) ve `guc_config.ini`'ye yazılır. Tepsi menüsündeki
+  "Ayarlar..." ile açılır.
+
 ## [1.6.0] - 2026-06-29
 
 ### Eklenenler

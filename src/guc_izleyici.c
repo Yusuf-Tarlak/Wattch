@@ -43,6 +43,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#include "resource.h"
 
 #define SEC_HISTORY   120   /* canli grafik: son 120 saniye */
 #define MIN_HISTORY    60   /* dakika grafigi: son 60 dakika */
@@ -67,7 +68,9 @@ enum {
     S_ALERT_ITEM, S_NETDISK, S_APPS_TITLE, S_APPS_NONE, S_APP_ROW, S_LIVE,
     S_MIN, S_PEAK, S_HEAT, S_HEAT_NONE, S_FOOTER, S_PWR_AC, S_PWR_DC, S_PWR_UNK,
     S_PWR_BAT, S_PWR_NOBAT, S_M_SHOW, S_M_SNAP, S_M_CONFIG, S_M_LOGDIR, S_M_LANG,
-    S_M_EXIT, S_NOTIF_HI_T, S_NOTIF_HI_B, S_NOTIF_SNAP, S_NOTIF_TITLE, S_COUNT
+    S_M_EXIT, S_NOTIF_HI_T, S_NOTIF_HI_B, S_NOTIF_SNAP, S_NOTIF_TITLE,
+    S_SET_TITLE, S_SET_THRESH, S_SET_SUSTAIN, S_SET_IDLE, S_SET_PRICE,
+    S_SET_INTERVAL, S_SET_LANG, S_BTN_OK, S_BTN_CANCEL, S_COUNT
 };
 static const char *STR[S_COUNT][2] = {
     /* S_CPUMEM     */ { "CPU: %%%.0f     Bellek: %%%.0f", "CPU: %.0f%%     RAM: %.0f%%" },
@@ -108,7 +111,7 @@ static const char *STR[S_COUNT][2] = {
     /* S_PWR_NOBAT  */ { "Guc: %s  |  Pil: yok/masaustu", "Power: %s  |  Battery: none/desktop" },
     /* S_M_SHOW     */ { "Goster", "Show" },
     /* S_M_SNAP     */ { "Goruntuyu Kaydet (BMP)", "Save Image (BMP)" },
-    /* S_M_CONFIG   */ { "Ayarlari Duzenle", "Edit Settings" },
+    /* S_M_CONFIG   */ { "Ayarlar...", "Settings..." },
     /* S_M_LOGDIR   */ { "Log Klasorunu Ac", "Open Log Folder" },
     /* S_M_LANG     */ { "Dil: English", "Language: Turkce" },
     /* S_M_EXIT     */ { "Cikis", "Exit" },
@@ -116,6 +119,15 @@ static const char *STR[S_COUNT][2] = {
     /* S_NOTIF_HI_B */ { "CPU %d sn boyunca %%%.0f uzerinde.", "CPU above the limit for %d s (now %.0f%%)." },
     /* S_NOTIF_SNAP */ { "Goruntu masaustune kaydedildi.", "Image saved to Desktop." },
     /* S_NOTIF_TITLE*/ { "Guc Izleyici", "Power Monitor" },
+    /* S_SET_TITLE  */ { "Ayarlar", "Settings" },
+    /* S_SET_THRESH */ { "Uyari esigi (%):", "Alert threshold (%):" },
+    /* S_SET_SUSTAIN*/ { "Esik suresi (sn):", "Sustain time (s):" },
+    /* S_SET_IDLE   */ { "Bosta esigi (ms):", "Idle threshold (ms):" },
+    /* S_SET_PRICE  */ { "Birim fiyat (TL/kWh):", "Unit price (TL/kWh):" },
+    /* S_SET_INTERVAL*/{ "Olcum araligi (ms):", "Sample interval (ms):" },
+    /* S_SET_LANG   */ { "Dil:", "Language:" },
+    /* S_BTN_OK     */ { "Tamam", "OK" },
+    /* S_BTN_CANCEL */ { "Iptal", "Cancel" },
 };
 #define L(id) (STR[id][g_lang])
 
@@ -186,6 +198,7 @@ static HANDLE  g_gpuThread = NULL;
 /* ---- Yollar (tepsi menusu icin) ---- */
 static char g_iniPath[MAX_PATH]  = "";
 static char g_deskPath[MAX_PATH] = "";
+static HINSTANCE g_hInst = NULL;
 
 /* ---- Anlik durum ---- */
 static double  g_cpuNow = 0.0, g_memNow = 0.0;
@@ -1034,6 +1047,78 @@ static void paint(HWND hwnd) {
     EndPaint(hwnd, &ps);
 }
 
+/* Ayarlar dialogu: alanlari doldur, OK'te uygula + ini'ye yaz. */
+static INT_PTR CALLBACK settingsProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
+    (void)lp;
+    switch (msg) {
+    case WM_INITDIALOG: {
+        SetWindowText(h, L(S_SET_TITLE));
+        SetDlgItemText(h, IDC_L_THRESH,   L(S_SET_THRESH));
+        SetDlgItemText(h, IDC_L_SUSTAIN,  L(S_SET_SUSTAIN));
+        SetDlgItemText(h, IDC_L_IDLE,     L(S_SET_IDLE));
+        SetDlgItemText(h, IDC_L_PRICE,    L(S_SET_PRICE));
+        SetDlgItemText(h, IDC_L_INTERVAL, L(S_SET_INTERVAL));
+        SetDlgItemText(h, IDC_L_LANG,     L(S_SET_LANG));
+        SetDlgItemText(h, IDOK,           L(S_BTN_OK));
+        SetDlgItemText(h, IDCANCEL,       L(S_BTN_CANCEL));
+
+        SetDlgItemInt(h, IDC_E_THRESH,   (UINT)g_cfgThreshold, FALSE);
+        SetDlgItemInt(h, IDC_E_SUSTAIN,  (UINT)g_cfgSustain,   FALSE);
+        SetDlgItemInt(h, IDC_E_IDLE,     (UINT)g_cfgIdleMs,    FALSE);
+        SetDlgItemInt(h, IDC_E_INTERVAL, (UINT)g_cfgIntervalMs,FALSE);
+        char pb[32]; snprintf(pb, sizeof(pb), "%.2f", g_cfgPrice);
+        SetDlgItemText(h, IDC_E_PRICE, pb);
+
+        HWND cb = GetDlgItem(h, IDC_C_LANG);
+        SendMessage(cb, CB_ADDSTRING, 0, (LPARAM)"Turkce");
+        SendMessage(cb, CB_ADDSTRING, 0, (LPARAM)"English");
+        SendMessage(cb, CB_SETCURSEL, g_lang, 0);
+        return TRUE;
+    }
+    case WM_COMMAND:
+        if (LOWORD(wp) == IDOK) {
+            BOOL ok; int v;
+            v = GetDlgItemInt(h, IDC_E_THRESH, &ok, FALSE);
+            if (ok && v >= 10 && v <= 100) g_cfgThreshold = v;
+            v = GetDlgItemInt(h, IDC_E_SUSTAIN, &ok, FALSE);
+            if (ok && v >= 1) g_cfgSustain = v;
+            v = GetDlgItemInt(h, IDC_E_IDLE, &ok, FALSE);
+            if (ok && v >= 1000) g_cfgIdleMs = v;
+            v = GetDlgItemInt(h, IDC_E_INTERVAL, &ok, FALSE);
+            if (ok && v >= 200) g_cfgIntervalMs = v;
+            char pb[32]; GetDlgItemText(h, IDC_E_PRICE, pb, sizeof(pb));
+            double pr = atof(pb); if (pr >= 0) g_cfgPrice = pr;
+            int sel = (int)SendMessage(GetDlgItem(h, IDC_C_LANG), CB_GETCURSEL, 0, 0);
+            if (sel >= 0) g_lang = sel;
+
+            char s[32];
+            snprintf(s, sizeof(s), "%d", (int)g_cfgThreshold);
+            WritePrivateProfileString("ayarlar", "esik", s, g_iniPath);
+            snprintf(s, sizeof(s), "%d", g_cfgSustain);
+            WritePrivateProfileString("ayarlar", "sure_sn", s, g_iniPath);
+            snprintf(s, sizeof(s), "%d", g_cfgIdleMs);
+            WritePrivateProfileString("ayarlar", "bosta_ms", s, g_iniPath);
+            snprintf(s, sizeof(s), "%d", g_cfgIntervalMs);
+            WritePrivateProfileString("ayarlar", "aralik_ms", s, g_iniPath);
+            snprintf(s, sizeof(s), "%.2f", g_cfgPrice);
+            WritePrivateProfileString("ayarlar", "tl_kwh", s, g_iniPath);
+            WritePrivateProfileString("ayarlar", "dil", g_lang ? "en" : "tr", g_iniPath);
+
+            HWND parent = GetParent(h);
+            KillTimer(parent, ID_TIMER);
+            SetTimer(parent, ID_TIMER, g_cfgIntervalMs, NULL);
+            InvalidateRect(parent, NULL, FALSE);
+            EndDialog(h, IDOK);
+            return TRUE;
+        } else if (LOWORD(wp) == IDCANCEL) {
+            EndDialog(h, IDCANCEL);
+            return TRUE;
+        }
+        break;
+    }
+    return FALSE;
+}
+
 static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     switch (msg) {
     case WM_CREATE: {
@@ -1092,7 +1177,7 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         switch (LOWORD(wp)) {
         case ID_TRAY_SHOW:   showFromTray(hwnd); break;
         case ID_TRAY_SNAP:   saveSnapshot(hwnd); break;
-        case ID_TRAY_CONFIG: ShellExecute(hwnd, "open", g_iniPath, NULL, NULL, SW_SHOWNORMAL); break;
+        case ID_TRAY_CONFIG: DialogBox(g_hInst, MAKEINTRESOURCE(IDD_SETTINGS), hwnd, settingsProc); break;
         case ID_TRAY_LOGDIR: ShellExecute(hwnd, "explore", g_deskPath, NULL, NULL, SW_SHOWNORMAL); break;
         case ID_TRAY_LANG:
             g_lang ^= 1;
@@ -1170,6 +1255,7 @@ static void loadConfig(void) {
 
 int WINAPI WinMain(HINSTANCE hInst, HINSTANCE hPrev, LPSTR cmd, int show) {
     (void)hPrev; (void)cmd;
+    g_hInst = hInst;
     loadConfig();
 
     char path[MAX_PATH];

@@ -37,9 +37,10 @@
 - **Disk I/O** — fiziksel diskin anlık okuma/yazma hızı (`IOCTL_DISK_PERFORMANCE`).
 - **GPU izleme** — NVIDIA GPU kullanımı, sıcaklığı ve gücü (`nvidia-smi`, arka plan
   iş parçacığında; GPU yoksa otomatik gizlenir).
-- **Ayarlanabilir** — `guc_config.ini` ile eşik, ölçüm aralığı, boşta süresi ve TL/kWh
-  fiyatı değiştirilebilir (dosya yoksa açıklamalı varsayılan oluşturulur).
-- **Tepsi menüsü** — ekran görüntüsünü BMP kaydet, ayarları düzenle, log klasörünü aç.
+- **Ayarlar penceresi** — eşik, eşik süresi, boşta süresi, TL/kWh fiyatı, ölçüm aralığı
+  ve dil için uygulama içi diyalog; **Tamam** ile anında uygulanır ve `guc_config.ini`'ye
+  yazılır (yeniden başlatma gerekmez). Dosya yoksa açıklamalı varsayılan oluşturulur.
+- **Tepsi menüsü** — ekran görüntüsünü BMP kaydet, ayarlar penceresini aç, log klasörünü aç.
 - **Çok dilli (TR/EN)** — arayüz Türkçe veya İngilizce; tepsi menüsünden anında değiştirilir
   ve seçim `guc_config.ini`'ye yazılır.
 - **Gerçek güç (Watt) ölçümü** — dizüstüde pil sürücüsünden anlık tüketim okunur
@@ -117,7 +118,7 @@ aralik_ms=1000   ; ölçüm aralığı (ms)
 dil=tr           ; arayüz dili: tr veya en
 ```
 
-Tepsi ikonuna sağ tıklayıp **Ayarları Düzenle** ile açabilirsiniz (değişiklik için uygulamayı yeniden başlatın).
+Bu dosyayı elle düzenleyebilir ya da tepsi ikonuna sağ tıklayıp **Ayarlar...** penceresinden değiştirebilirsiniz (değişiklikler anında uygulanır).
 
 ## 📁 Proje yapısı
 
@@ -125,7 +126,8 @@ Tepsi ikonuna sağ tıklayıp **Ayarları Düzenle** ile açabilirsiniz (değiş
 GucIzleyici/
 ├─ src/
 │  ├─ guc_izleyici.c     # tüm uygulama (tek dosya)
-│  ├─ guc_izleyici.rc    # ikon + sürüm bilgisi kaynağı
+│  ├─ guc_izleyici.rc    # ikon + sürüm bilgisi + ayarlar diyaloğu kaynağı
+│  ├─ resource.h         # diyalog/kontrol kimlikleri
 │  └─ app.ico            # uygulama ikonu
 ├─ docs/
 │  └─ screenshot.png     # önizleme
@@ -151,7 +153,7 @@ GucIzleyici/
 | Ağ trafiği | `GetIfTable2` (IP Helper API) |
 | Disk I/O | `DeviceIoControl(IOCTL_DISK_PERFORMANCE)` |
 | GPU | `nvidia-smi` (gizli `CreateProcess`, arka plan thread) |
-| Ayar dosyası | `GetPrivateProfileInt/String` (`guc_config.ini`) |
+| Ayar dosyası / penceresi | `GetPrivateProfileInt/String` + `DialogBox` (kaynak diyalog) |
 | Ekran görüntüsü | `BitBlt` + `GetDIBits` → BMP |
 | Çizim | GDI (çift tamponlu `BitBlt`) |
 
