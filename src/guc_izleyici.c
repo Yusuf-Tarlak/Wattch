@@ -247,7 +247,7 @@ static double sampleCpu(void) {
     }
     ULONGLONG dIdle = i - g_prevIdle, dKern = k - g_prevKernel, dUser = u - g_prevUser;
     g_prevIdle = i; g_prevKernel = k; g_prevUser = u;
-    ULONGLONG total = dKern + dUser;
+    ULONGLONG total = dKern + dUser;   // kernel suresi idle'i da kapsiyor
     if (total == 0) return 0.0;
     double pct = (double)(total - dIdle) * 100.0 / (double)total;
     if (pct < 0) pct = 0;
@@ -368,7 +368,7 @@ static DWORD WINAPI gpuThread(LPVOID p) {
         EnterCriticalSection(&g_gpuLock);
         g_gpuOk = ok; g_gpuUtil = u; g_gpuTemp = t; g_gpuPower = w;
         LeaveCriticalSection(&g_gpuLock);
-        for (int i = 0; i < 30 && g_gpuRun; i++) Sleep(100);
+        for (int i = 0; i < 30 && g_gpuRun; i++) Sleep(100);   // ~3 sn bekle, cikista hemen dur
     }
     return 0;
 }
@@ -415,7 +415,7 @@ static double getBatteryWatts(void) {
                     if (DeviceIoControl(hb, IOCTL_BATTERY_QUERY_STATUS, &bws, sizeof(bws),
                                         &bs, sizeof(bs), &bytes, NULL)) {
                         if ((ULONG)bs.Rate != BATTERY_UNKNOWN_RATE && bs.Rate != 0) {
-                            long r = bs.Rate; if (r < 0) r = -r;
+                            long r = bs.Rate; if (r < 0) r = -r;   // negatif = desarj
                             result = (double)r / 1000.0;
                         }
                     }
@@ -431,7 +431,7 @@ static double getBatteryWatts(void) {
 }
 
 static double estimateWatts(double cpu) {
-    const double base = 12.0, cpuMax = 35.0;
+    const double base = 12.0, cpuMax = 35.0;   // kaba: bosta ~12W, tam yukte ~47W
     return base + cpu / 100.0 * cpuMax;
 }
 
@@ -533,7 +533,7 @@ static void addHeat(time_t when, double cpu) {
         if (g_heat[i].dayKey == key) { slot = i; break; }
 
     if (slot < 0) {
-        if (g_heatN == HEAT_DAYS) {
+        if (g_heatN == HEAT_DAYS) {        // dolu: en eski gunu at, kaydir
             memmove(&g_heat[0], &g_heat[1], sizeof(HeatDay) * (HEAT_DAYS - 1));
             g_heatN = HEAT_DAYS - 1;
         }
@@ -912,6 +912,7 @@ static void paint(HWND hwnd) {
     PAINTSTRUCT ps; HDC hdc = BeginPaint(hwnd, &ps);
     RECT rc; GetClientRect(hwnd, &rc);
 
+    // cift tamponlama - titreme olmasin diye once bellege ciz
     HDC mem = CreateCompatibleDC(hdc);
     HBITMAP bmp = CreateCompatibleBitmap(hdc, rc.right, rc.bottom);
     HGDIOBJ oldBmp = SelectObject(mem, bmp);
