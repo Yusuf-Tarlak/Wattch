@@ -32,6 +32,7 @@
 #include <winsock2.h>         /* iphlpapi'den once gelmeli */
 #include <ws2ipdef.h>
 #include <windows.h>
+#include <windowsx.h>
 #include <shellapi.h>
 #include <winioctl.h>
 #include <iphlpapi.h>
@@ -199,6 +200,7 @@ static HANDLE  g_gpuThread = NULL;
 static char g_iniPath[MAX_PATH]  = "";
 static char g_deskPath[MAX_PATH] = "";
 static HINSTANCE g_hInst = NULL;
+static RECT g_btnSettings = { 0, 0, 0, 0 };   /* penceredeki "Ayarlar" dugmesi alani */
 
 /* ---- Anlik durum ---- */
 static double  g_cpuNow = 0.0, g_memNow = 0.0;
@@ -1042,6 +1044,21 @@ static void paint(HWND hwnd) {
 
     drawText(mem, marginL, rc.bottom - 24, g_fontSml, RGB(110, 120, 135), L(S_FOOTER));
 
+    /* sag ust: tiklanabilir Ayarlar dugmesi (F2) */
+    {
+        RECT b = { rc.right - 152, 10, rc.right - 16, 32 };
+        g_btnSettings = b;
+        HBRUSH bb = CreateSolidBrush(RGB(45, 55, 70));
+        FillRect(mem, &b, bb); DeleteObject(bb);
+        HPEN pen = CreatePen(PS_SOLID, 1, RGB(90, 105, 125));
+        HGDIOBJ op = SelectObject(mem, pen);
+        SelectObject(mem, GetStockObject(NULL_BRUSH));
+        Rectangle(mem, b.left, b.top, b.right, b.bottom);
+        SelectObject(mem, op); DeleteObject(pen);
+        char bt[48]; snprintf(bt, sizeof(bt), "%s  (F2)", L(S_M_CONFIG));
+        drawText(mem, b.left + 8, b.top + 3, g_fontSml, RGB(205, 215, 230), bt);
+    }
+
     BitBlt(hdc, 0, 0, rc.right, rc.bottom, mem, 0, 0, SRCCOPY);
     SelectObject(mem, oldBmp); DeleteObject(bmp); DeleteDC(mem);
     EndPaint(hwnd, &ps);
@@ -1119,6 +1136,12 @@ static INT_PTR CALLBACK settingsProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     return FALSE;
 }
 
+/* Ayarlar dialogunu ac; acilamazsa ini'yi editorde ac (yedek). */
+static void openSettings(HWND hwnd) {
+    INT_PTR r = DialogBox(g_hInst, MAKEINTRESOURCE(IDD_SETTINGS), hwnd, settingsProc);
+    if (r == -1) ShellExecute(hwnd, "open", g_iniPath, NULL, NULL, SW_SHOWNORMAL);
+}
+
 static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     switch (msg) {
     case WM_CREATE: {
@@ -1153,6 +1176,15 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_ERASEBKGND: return 1;
     case WM_PAINT:    paint(hwnd); return 0;
 
+    case WM_LBUTTONDOWN: {
+        POINT pt = { GET_X_LPARAM(lp), GET_Y_LPARAM(lp) };
+        if (PtInRect(&g_btnSettings, pt)) openSettings(hwnd);
+        return 0;
+    }
+    case WM_KEYDOWN:
+        if (wp == VK_F2) openSettings(hwnd);
+        return 0;
+
     case WM_TRAYICON:
         if (lp == WM_LBUTTONDBLCLK) {
             showFromTray(hwnd);
@@ -1177,7 +1209,7 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         switch (LOWORD(wp)) {
         case ID_TRAY_SHOW:   showFromTray(hwnd); break;
         case ID_TRAY_SNAP:   saveSnapshot(hwnd); break;
-        case ID_TRAY_CONFIG: DialogBox(g_hInst, MAKEINTRESOURCE(IDD_SETTINGS), hwnd, settingsProc); break;
+        case ID_TRAY_CONFIG: openSettings(hwnd); break;
         case ID_TRAY_LOGDIR: ShellExecute(hwnd, "explore", g_deskPath, NULL, NULL, SW_SHOWNORMAL); break;
         case ID_TRAY_LANG:
             g_lang ^= 1;

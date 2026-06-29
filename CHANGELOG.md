@@ -3,6 +3,13 @@
 Bu projedeki tüm önemli değişiklikler bu dosyada belgelenir.
 Format [Keep a Changelog](https://keepachangelog.com/) temel alınmıştır.
 
+## [1.7.1] - 2026-06-29
+
+### Değişti
+- Ayarlar artık pencerenin sağ üstündeki **Ayarlar...** düğmesiyle ve **F2** kısayoluyla da
+  açılabiliyor (önceden yalnızca tepsi menüsündeydi). Diyalog açılamazsa `guc_config.ini`
+  editörde açılır (güvenli yedek).
+
 ## [1.7.0] - 2026-06-29
 
 ### Eklenenler

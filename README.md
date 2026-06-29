@@ -38,7 +38,8 @@
 - **GPU izleme** — NVIDIA GPU kullanımı, sıcaklığı ve gücü (`nvidia-smi`, arka plan
   iş parçacığında; GPU yoksa otomatik gizlenir).
 - **Ayarlar penceresi** — eşik, eşik süresi, boşta süresi, TL/kWh fiyatı, ölçüm aralığı
-  ve dil için uygulama içi diyalog; **Tamam** ile anında uygulanır ve `guc_config.ini`'ye
+  ve dil için uygulama içi diyalog. Pencerenin sağ üstündeki **Ayarlar...** düğmesi, **F2**
+  kısayolu veya tepsi menüsünden açılır; **Tamam** ile anında uygulanır ve `guc_config.ini`'ye
   yazılır (yeniden başlatma gerekmez). Dosya yoksa açıklamalı varsayılan oluşturulur.
 - **Tepsi menüsü** — ekran görüntüsünü BMP kaydet, ayarlar penceresini aç, log klasörünü aç.
 - **Çok dilli (TR/EN)** — arayüz Türkçe veya İngilizce; tepsi menüsünden anında değiştirilir
