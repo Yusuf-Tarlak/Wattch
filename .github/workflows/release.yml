@@ -1,0 +1,52 @@
+name: release
+
+# v* etiketi (ornegin v1.8.1) push edilince Wattch.exe'yi derler ve
+# CHANGELOG.md'deki ilgili bolumle birlikte GitHub Release olarak yayinlar.
+on:
+  push:
+    tags: [ 'v*' ]
+
+permissions:
+  contents: write
+
+jobs:
+  release-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up MinGW
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          install: >-
+            mingw-w64-ucrt-x86_64-gcc
+
+      - name: Build
+        shell: msys2 {0}
+        run: |
+          mkdir -p build
+          windres src/wattch.rc -o build/res.o
+          gcc src/wattch.c build/res.o -o build/Wattch.exe -O2 -Wall -mwindows -static -lgdi32 -lsetupapi -liphlpapi
+
+      - name: Release notes
+        shell: bash
+        run: |
+          ver="${GITHUB_REF_NAME#v}"
+          awk -v v="$ver" '$0 ~ "^## \\[" v "\\]" {p=1; next} /^## \[/ {p=0} p' CHANGELOG.md > notes.md
+          if [ ! -s notes.md ]; then echo "Wattch $GITHUB_REF_NAME" > notes.md; fi
+          {
+            echo
+            echo "---"
+            echo "SHA-256 (\`Wattch.exe\`): \`$(sha256sum build/Wattch.exe | cut -d' ' -f1)\`"
+          } >> notes.md
+          cat notes.md
+
+      - name: Publish release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" build/Wattch.exe \
+            --title "Wattch $GITHUB_REF_NAME" \
+            --notes-file notes.md
