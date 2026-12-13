@@ -1,65 +1,74 @@
 # Wattch ⚡
 
-> Bilgisayarın nabzını tutan, **bağımlılıksız** native Windows sistem & güç monitörü — saf C (Win32 + GDI).
->
-> *A lightweight, dependency-free Windows system & power monitor written in pure C (Win32 + GDI).*
+**Türkçe** · [English](README.en.md)
 
-![Build](https://img.shields.io/github/actions/workflow/status/Yusuf-Tarlak/Wattch/build.yml?branch=main)
+> Bilgisayarın nabzını tutan, **bağımlılıksız** native Windows sistem & güç monitörü — saf C (Win32 + GDI).
+
+[![Build](https://img.shields.io/github/actions/workflow/status/Yusuf-Tarlak/Wattch/build.yml?branch=main)](https://github.com/Yusuf-Tarlak/Wattch/actions/workflows/build.yml)
+[![Sürüm](https://img.shields.io/github/v/release/Yusuf-Tarlak/Wattch?label=s%C3%BCr%C3%BCm)](https://github.com/Yusuf-Tarlak/Wattch/releases/latest)
 ![Language](https://img.shields.io/badge/dil-C%20(C99)-blue)
 ![Platform](https://img.shields.io/badge/platform-Windows-0078D6)
-![License](https://img.shields.io/badge/lisans-MIT-green)
+[![License](https://img.shields.io/badge/lisans-MIT-green)](LICENSE)
 
 ![Wattch ekran görüntüsü](docs/screenshot.png)
 
-> Arayüz **Türkçe ve İngilizce** — tepsi menüsünden anında değiştirilebilir.
-> *The UI is available in Turkish and English (switchable from the tray menu).*
->
-> ![English UI](docs/screenshot_en.png)
+## ⬇️ İndir
 
----
+**[Wattch.exe — son sürümü indir](https://github.com/Yusuf-Tarlak/Wattch/releases/latest)**
+
+- Kurulum yok: tek bir `.exe` (~120 KB), indir ve çalıştır.
+- 64-bit Windows 10 / 11.
+- Hiçbir ek kütüphane ya da çalışma zamanı gerektirmez.
+
+> Dosya dijital olarak imzalı olmadığı için Windows SmartScreen ilk açılışta uyarı
+> gösterebilir: **Ek bilgi → Yine de çalıştır**. Emin olmak istersen kaynağı kendin de
+> derleyebilirsin ([Derleme](#-derleme)).
 
 ## ✨ Özellikler
 
-- **Canlı CPU grafiği** — son 2 dakikanın saniyelik CPU kullanımı, akıcı çizgi grafiği.
-- **Dakika analizi** — son 60 dakikanın dakika-başı ortalaması çubuk grafiği. Bilgisayarın
-  **en çok güç harcadığı dakika kırmızı**, yoğun (%80+) dakikalar **turuncu** vurgulanır.
-- **Günlük ısı haritası** — son 7 gün × 24 saat; renk koyuluğu o saatteki ortalama yükü
-  gösterir (mavi = düşük, kırmızı = yüksek). "Bilgisayarı en çok ne zaman zorluyorum?"
-  sorusunu tek bakışta yanıtlar.
-- **Enerji sayacı** — gün-başı ve toplam tüketim (kWh) ile tahmini maliyet; para birimi
-  seçilebilir (**TL / USD / EUR / GBP**).
-- **Yüksek-CPU alarmı** — CPU eşiği (varsayılan %85) belirli süre aşılınca Windows tepsi
-  bildirimi gönderir ve son aşım kayıtlarını (saat + zirve) ekranda listeler.
-- **Günlük istatistik & aktiflik** — bugünün ortalama yükü, en yoğun saati ve oturum
-  boyunca aktif/boşta süresi (`GetLastInputInfo`).
-- **Uygulama sıralaması** — oturum boyunca CPU'yu en çok meşgul eden ilk 5 uygulama
-  (biriken CPU dakikası).
-- **Ağ trafiği** — anlık indir/yükle hızı ve günlük toplam (IP Helper API).
-- **Disk I/O** — fiziksel diskin anlık okuma/yazma hızı (`IOCTL_DISK_PERFORMANCE`) ve sistem
-  diskindeki boş alan.
-- **RAM detayı** — yüzdenin yanında kullanılan/toplam bellek (GB).
-- **GPU izleme** — NVIDIA GPU kullanımı, sıcaklığı ve gücü (`nvidia-smi`, arka plan
-  iş parçacığında; GPU yoksa otomatik gizlenir).
-- **Koyu / Açık tema** — Ayarlar'dan anında değiştirilir (tüm arayüz tek bir renk
-  paletinden çizilir).
-- **Ayarlar penceresi** — eşik, eşik süresi, boşta süresi, birim fiyat, para birimi, ölçüm
-  aralığı, dil ve tema için uygulama içi diyalog. Pencerenin sağ üstündeki **Ayarlar...**
-  düğmesi, **F2** kısayolu veya tepsi menüsünden açılır; **Tamam** ile anında uygulanır ve
-  `wattch_config.ini`'ye yazılır (yeniden başlatma gerekmez). Dosya yoksa açıklamalı varsayılan
-  oluşturulur.
-- **Tepsi menüsü** — ekran görüntüsünü BMP kaydet, ayarlar penceresini aç, log klasörünü aç.
-- **Çok dilli (TR/EN)** — arayüz Türkçe veya İngilizce; tepsi menüsünden anında değiştirilir
-  ve seçim `wattch_config.ini`'ye yazılır.
+### İzleme
+- **Canlı CPU grafiği** — son 2 dakikanın saniyelik CPU kullanımı.
 - **Gerçek güç (Watt) ölçümü** — dizüstüde pil sürücüsünden anlık tüketim okunur
-  (`IOCTL_BATTERY_QUERY_STATUS`). Okunamıyorsa CPU yüküne dayalı tahmin gösterilir.
-- **En çok yoran uygulama** — o an CPU'yu en çok kullanan process'in adı ve yüzdesi.
-- **Sistem tepsisi & arka plan** — pencereyi kapatınca tepsiye küçülüp çalışmaya devam eder.
-  Tepsi ikonu anlık CPU yüküne göre **renk ve yükseklik** değiştirir (canlı mini grafik).
-- **Bellek & pil durumu** — anlık bellek kullanımı ve şarj/pil bilgisi.
-- **Kalıcı geçmiş** — tüm veriler `wattch_log.csv`'ye yazılır ve **açılışta geri yüklenir**
-  (grafikler + ısı haritası + enerji); program kaldığı yerden devam eder.
-- **Hafif & bağımlılıksız** — yalnızca Windows API kullanır, ~100 KB tek `.exe`, ~15 MB RAM.
-- **Akıcı çizim** — çift tamponlama (double buffering) ile titremesiz.
+  (`IOCTL_BATTERY_QUERY_STATUS`); okunamıyorsa CPU yüküne dayalı tahmin gösterilir.
+- **RAM & pil** — bellek yüzdesi ve kullanılan/toplam GB, şarj/pil durumu.
+- **Ağ trafiği** — anlık indir/yükle hızı ve günlük toplam (IP Helper API).
+- **Disk** — fiziksel diskin anlık okuma/yazma hızı (`IOCTL_DISK_PERFORMANCE`) ve sistem
+  diskindeki boş alan.
+- **GPU** — NVIDIA GPU kullanımı, sıcaklığı ve gücü (`nvidia-smi`, arka plan iş
+  parçacığında; GPU yoksa otomatik gizlenir).
+- **En çok yoran uygulama** — o an CPU'yu en çok kullanan process ve oturum boyunca ilk 5
+  uygulama (biriken CPU dakikası).
+
+### Analiz
+- **Dakika analizi** — son 60 dakikanın ortalamaları çubuk grafikte. **En çok güç harcanan
+  dakika kırmızı**, yoğun (%80+) dakikalar **turuncu** vurgulanır.
+- **Günlük ısı haritası** — son 7 gün × 24 saat; "bilgisayarı en çok ne zaman zorluyorum?"
+  sorusunu tek bakışta yanıtlar (mavi = düşük, kırmızı = yüksek).
+- **Enerji sayacı** — günlük ve toplam tüketim (kWh) ile tahmini maliyet; para birimi
+  seçilebilir (**TL / USD / EUR / GBP**).
+- **Günlük istatistik** — bugünün ortalama yükü, en yoğun saati ve aktif/boşta süresi.
+- **Yüksek-CPU alarmı** — eşik (varsayılan %85) belirli süre aşılınca Windows bildirimi
+  gönderir ve son aşımları (saat + zirve) listeler.
+- **Kalıcı geçmiş** — veriler `wattch_log.csv`'ye yazılır ve açılışta geri yüklenir;
+  program kaldığı yerden devam eder.
+
+### Arayüz
+- **Sistem tepsisi** — pencereyi kapatınca tepsiye küçülüp çalışmaya devam eder. Tepsi
+  ikonu anlık CPU yüküne göre **renk ve yükseklik** değiştirir (canlı mini grafik).
+- **Ayarlar penceresi** — eşik, süreler, birim fiyat, para birimi, ölçüm aralığı, dil ve
+  tema. Sağ üstteki **Ayarlar...** düğmesi, **F2** ya da tepsi menüsünden açılır; **Tamam**
+  ile anında uygulanır (yeniden başlatma gerekmez).
+- **Türkçe / İngilizce** — dil tepsi menüsünden anında değiştirilir.
+- **Koyu / Açık tema** — tüm arayüz tek bir renk paletinden çizilir.
+- **Ekran görüntüsü** — tepsi menüsünden pencereyi BMP olarak masaüstüne kaydeder.
+
+### Hafif
+- Yalnızca Windows API kullanır: ~120 KB tek `.exe`, ~15 MB RAM.
+- Çift tamponlama (double buffering) ile titremesiz çizim.
+
+| İngilizce arayüz | Açık tema |
+|---|---|
+| ![English UI](docs/screenshot_en.png) | ![Açık tema](docs/screenshot_light.png) |
 
 ## 📏 "Güç" nasıl ölçülüyor?
 
@@ -102,8 +111,9 @@ gcc src/wattch.c build/res.o -o build/Wattch.exe -O2 -Wall -mwindows -lgdi32 -ls
 
 ## 🚀 Kullanım
 
-`Wattch.exe`'yi çalıştırın. Uygulama hemen ölçmeye başlar; pencereyi kapatınca durur.
-Veriler masaüstünüzde `wattch_log.csv` olarak birikir.
+`Wattch.exe`'yi çalıştırın; uygulama hemen ölçmeye başlar. Pencereyi kapatınca sistem
+tepsisine küçülür ve ölçmeye devam eder. Tamamen kapatmak için tepsi ikonuna sağ tıklayıp
+**Çıkış**'ı seçin. Veriler masaüstünüzde `wattch_log.csv` olarak birikir.
 
 ### CSV biçimi
 ```
@@ -127,10 +137,6 @@ birim=TL         ; para birimi: TL, USD, EUR, GBP
 tema=koyu        ; tema: koyu veya acik
 ```
 
-Açık tema:
-
-![Açık tema](docs/screenshot_light.png)
-
 Bu dosyayı elle düzenleyebilir ya da tepsi ikonuna sağ tıklayıp **Ayarlar...** penceresinden değiştirebilirsiniz (değişiklikler anında uygulanır).
 
 ## 📁 Proje yapısı
@@ -138,18 +144,19 @@ Bu dosyayı elle düzenleyebilir ya da tepsi ikonuna sağ tıklayıp **Ayarlar..
 ```
 Wattch/
 ├─ src/
-│  ├─ wattch.c     # tüm uygulama (tek dosya)
-│  ├─ wattch.rc    # ikon + sürüm bilgisi + ayarlar diyaloğu kaynağı
+│  ├─ wattch.c           # tüm uygulama (tek dosya)
+│  ├─ wattch.rc          # ikon + sürüm bilgisi + ayarlar diyaloğu kaynağı
 │  ├─ resource.h         # diyalog/kontrol kimlikleri
 │  └─ app.ico            # uygulama ikonu
-├─ docs/
-│  └─ screenshot.png     # önizleme
+├─ docs/                 # ekran görüntüleri
 ├─ .github/workflows/
-│  └─ build.yml          # GitHub Actions (Windows'ta otomatik derleme)
+│  ├─ build.yml          # her push'ta Windows'ta otomatik derleme
+│  └─ release.yml        # v* etiketi gelince Wattch.exe'yi sürüm olarak yayınlar
 ├─ Makefile
 ├─ build.ps1
 ├─ CHANGELOG.md
-└─ README.md
+├─ README.md
+└─ README.en.md
 ```
 
 ## 🧠 Nasıl çalışıyor? (teknik)
@@ -197,4 +204,4 @@ kapandığında o dakikanın ortalaması hesaplanıp dakika tamponuna eklenir.
 
 ---
 
-> Arayüz Türkçedir. Katkılara açıktır — PR ve issue'lar memnuniyetle karşılanır.
+> Katkılara açıktır — PR ve issue'lar memnuniyetle karşılanır.
