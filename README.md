@@ -16,7 +16,7 @@
 
 **[Wattch.exe — son sürümü indir](https://github.com/Yusuf-Tarlak/Wattch/releases/latest)**
 
-- Kurulum yok: tek bir `.exe` (~120 KB), indir ve çalıştır.
+- Kurulum yok: tek bir `.exe` (~105 KB), indir ve çalıştır.
 - 64-bit Windows 10 / 11.
 - Hiçbir ek kütüphane ya da çalışma zamanı gerektirmez.
 
@@ -63,7 +63,7 @@
 - **Ekran görüntüsü** — tepsi menüsünden pencereyi BMP olarak masaüstüne kaydeder.
 
 ### Hafif
-- Yalnızca Windows API kullanır: ~120 KB tek `.exe`, ~15 MB RAM.
+- Yalnızca Windows API kullanır: ~105 KB tek `.exe`, ~15 MB RAM.
 - Çift tamponlama (double buffering) ile titremesiz çizim.
 
 | İngilizce arayüz | Açık tema |

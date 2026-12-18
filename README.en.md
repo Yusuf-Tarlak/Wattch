@@ -16,7 +16,7 @@
 
 **[Download the latest Wattch.exe](https://github.com/Yusuf-Tarlak/Wattch/releases/latest)**
 
-- No installer: a single `.exe` (~120 KB). Download and run.
+- No installer: a single `.exe` (~105 KB). Download and run.
 - 64-bit Windows 10 / 11.
 - No extra libraries or runtimes required.
 
@@ -64,7 +64,7 @@
 - **Screenshot** — save the window as a BMP to the Desktop from the tray menu.
 
 ### Lightweight
-- Uses only the Windows API: a single ~120 KB `.exe`, ~15 MB RAM.
+- Uses only the Windows API: a single ~105 KB `.exe`, ~15 MB RAM.
 - Flicker-free drawing with double buffering.
 
 | Turkish UI | Light theme |
